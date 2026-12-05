@@ -93,4 +93,6 @@ Promise 格式、lint 和结构检查通过。56 项 Android JVM 测试、23 项
 
 2026-11-28，真机 `23127PN0CC` 通过 `adb install -r` 从 0.6.0（18）更新到 0.7.0（19）。手机上已安装 APK 的 SHA-256 与交付包一致。更新前后，首次安装时间相同，私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。上述迁移和帧耗时数据来自模拟器。
 
-七列矩阵的交付 APK 为 0.7.0（20），SHA-256 为 `34d0b3c334cb57f08e4af402194e4cfdc63a6c1699871a1e6b8aca16fd18dfbd`，与通过验证的隔离构建 `/private/tmp/apm-070-matrix-3UtYDPja/build-6/outputs/apk/debug/app-debug.apk` 一致。构建 20 验收时真机已断开 ADB，更新待连接。
+七列矩阵的交付 APK 为 0.7.0（20），SHA-256 为 `34d0b3c334cb57f08e4af402194e4cfdc63a6c1699871a1e6b8aca16fd18dfbd`，与通过验证的隔离构建 `/private/tmp/apm-070-matrix-3UtYDPja/build-6/outputs/apk/debug/app-debug.apk` 一致。
+
+2026-12-05，真机 `23127PN0CC` 通过 `adb install -r` 从构建 19 更新到构建 20。手机上已安装 APK 的 SHA-256 与七列矩阵交付包一致。更新前后首次安装时间相同，私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。
