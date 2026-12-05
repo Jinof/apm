@@ -1,5 +1,6 @@
 package com.jinof.apm
 
+import java.time.ZoneId
 import java.util.Locale
 
 enum class PhotoAccessAction {
@@ -120,4 +121,6 @@ data class GalleryUiState(
     val busy: Boolean = false,
     val status: String = "",
     val annotationTask: AnnotationTaskProgress? = null,
+    val captureZone: ZoneId = ZoneId.systemDefault(),
+    val captureSpan: String = PhotoWallOrganizer.captureSpanLabel(galleryPhotos, captureZone),
 )

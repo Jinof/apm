@@ -22,6 +22,8 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -141,7 +143,7 @@ class PhotoWallHeatmapActivityTest {
                 .fetchSemanticsNode().boundsInRoot
 
             composeRule.mainClock.autoAdvance = false
-            composeRule.onNodeWithTag("dock_settings").performClick()
+            composeRule.onNodeWithTag("dock_agent").performClick()
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.mainClock.advanceTimeBy(80)
             composeRule.onNodeWithTag("dock_heatmap").performClick()
@@ -150,7 +152,7 @@ class PhotoWallHeatmapActivityTest {
             composeRule.waitForIdle()
 
             assertTrue(
-                "latest Dock target should settle without waiting for settings animation",
+                "latest Dock target should settle without waiting for Agent animation",
                 isSettledPage("dock_page_swipe_heatmap"),
             )
             composeRule.onNodeWithTag("dock_heatmap").assertIsSelected()
@@ -190,14 +192,20 @@ class PhotoWallHeatmapActivityTest {
             assertOnlyMainActivityResumed()
 
             composeRule.onNodeWithTag("dock_page_swipe_agent").performTouchInput { swipeLeft() }
-            waitForSettledPage("dock_page_swipe_settings")
-            composeRule.onNodeWithTag("dock_settings").assertIsSelected()
-            composeRule.onNodeWithTag("settings_back").assertDoesNotExist()
-            assertOnlyMainActivityResumed()
-
-            composeRule.onNodeWithTag("dock_page_swipe_settings").performTouchInput { swipeRight() }
             waitForSettledPage("dock_page_swipe_agent")
+            composeRule.onNodeWithTag("dock_settings").assertDoesNotExist()
+            val title = boundsOf("agent_title")
+            val settings = boundsOf("agent_settings")
+            assertTrue(settings.left > title.right && settings.center.y in title.top..title.bottom)
+            assertTrue(settings.center.x > boundsOf("dock_page_swipe_agent").width * 0.80f)
+            composeRule.onRoot().saveRoadmapScreenshot("agent-settings-entry.png")
+            composeRule.onNodeWithTag("agent_settings").assertTextContains("设置").performClick()
+            waitForDisplayedTag("add_api_profile")
             composeRule.onNodeWithTag("dock_agent").assertIsSelected()
+            assertOnlyMainActivityResumed()
+            composeRule.onRoot().saveRoadmapScreenshot("agent-settings-list.png")
+            composeRule.onNodeWithTag("settings_back_to_agent").performClick()
+            waitForDisplayedTag("agent_title")
 
             composeRule.onNodeWithTag("dock_page_swipe_agent").performTouchInput { swipeRight() }
             waitForSettledPage("dock_page_swipe_heatmap")
@@ -222,36 +230,61 @@ class PhotoWallHeatmapActivityTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
             waitForDisplayedTag("dock_page_swipe_album")
-            composeRule.onNodeWithTag("dock_settings").performClick()
-            waitForSettledPage("dock_page_swipe_settings")
+            composeRule.onNodeWithTag("dock_agent").performClick()
+            waitForSettledPage("dock_page_swipe_agent")
+            composeRule.onNodeWithTag("agent_settings").performClick()
             composeRule.onNodeWithTag("edit_profile_default").performClick()
             composeRule.onNodeWithTag("model_input").performScrollTo().performTextReplacement("pager-draft-model")
 
-            composeRule.onNodeWithTag("dock_page_swipe_settings").performTouchInput { swipeRight() }
+            composeRule.onNodeWithTag("dock_page_swipe_agent").performTouchInput { swipeRight() }
+            waitForSettledPage("dock_page_swipe_heatmap")
+            composeRule.onNodeWithTag("dock_page_swipe_heatmap").performTouchInput { swipeLeft() }
             waitForSettledPage("dock_page_swipe_agent")
-            composeRule.onNodeWithTag("dock_page_swipe_agent").performTouchInput { swipeLeft() }
-            waitForSettledPage("dock_page_swipe_settings")
-
             composeRule.onNodeWithTag("model_input").assertTextContains("pager-draft-model")
-            composeRule.onNodeWithTag("dock_settings").assertIsSelected()
+            composeRule.onNodeWithTag("dock_agent").assertIsSelected()
             assertOnlyMainActivityResumed()
-            // The retained editor must not handle Back while another Dock page is visible.
-            composeRule.onNodeWithTag("dock_page_swipe_settings").performTouchInput { swipeRight() }
-            waitForSettledPage("dock_page_swipe_agent")
+
+            // The retained editor cannot intercept Back from the heatmap.
+            composeRule.onNodeWithTag("dock_heatmap").performClick()
+            waitForSettledPage("dock_page_swipe_heatmap")
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitForSettledPage("dock_page_swipe_album")
             composeRule.onNodeWithTag("discard_profile_changes").assertDoesNotExist()
-            composeRule.onNodeWithTag("dock_settings").performClick()
-            waitForSettledPage("dock_page_swipe_settings")
+            composeRule.onNodeWithTag("dock_agent").performClick()
+            waitForSettledPage("dock_page_swipe_agent")
             composeRule.onNodeWithTag("model_input").assertTextContains("pager-draft-model")
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             composeRule.onNodeWithTag("discard_profile_changes").performClick()
             composeRule.onNodeWithTag("add_api_profile").assertIsDisplayed()
-            composeRule.onNodeWithTag("dock_settings").assertIsSelected()
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitForDisplayedTag("agent_title")
+            composeRule.onNodeWithTag("dock_agent").assertIsSelected()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitForSettledPage("dock_page_swipe_album")
         } finally {
             scenario?.close()
+        }
+    }
+
+    @Test
+    fun legacySettingsDestinationOpensInsideAgent() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra("apm_dock_destination", "SETTINGS")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            waitForDisplayedTag("add_api_profile")
+            composeRule.onNodeWithTag("dock_agent").assertIsSelected()
+            composeRule.onNodeWithTag("dock_settings").assertDoesNotExist()
+            scenario.recreate()
+            waitForDisplayedTag("settings_back_to_agent")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitForDisplayedTag("agent_title")
+            assertOnlyMainActivityResumed()
+            scenario.onActivity { it.startActivity(Intent(it, SettingsActivity::class.java)) }
+            waitForDisplayedTag("settings_back_to_agent")
+            composeRule.onNodeWithTag("dock_agent").assertIsSelected()
+            assertOnlyMainActivityResumed()
         }
     }
 
@@ -276,7 +309,12 @@ class PhotoWallHeatmapActivityTest {
         val photos = createHeatmapPhotos(context, busiest)
         var scenario: ActivityScenario<MainActivity>? = null
         try {
-            ApmDatabase(context).use { database -> database.upsertAccessiblePhotos(photos) }
+            ApmDatabase(context).use { database ->
+                database.upsertAccessiblePhotos(photos)
+                val annotation = PhotoAnnotation("已保存的测试标注", listOf("色块"), "",
+                    PhotoFacets("不确定", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()))
+                database.insertAnnotation(photos.last().photoId, annotation, "fixture-model", "fixture-prompt")
+            }
             scenario = ActivityScenario.launch(
                 Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
@@ -286,6 +324,10 @@ class PhotoWallHeatmapActivityTest {
             composeRule.onNodeWithTag("photo_wall_heatmap").assertDoesNotExist()
             composeRule.onNodeWithTag("select_annotation_photos").assertDoesNotExist()
             composeRule.onNodeWithTag("search_input").assertDoesNotExist()
+            composeRule.onNodeWithTag("album_capture_span").assertIsDisplayed()
+            composeRule.onNode(hasTestTag("photo_annotation_dot") and
+                hasAnyAncestor(hasTestTag("photo_wall_thumbnail_${photos.last().photoId}")), useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onRoot().saveRoadmapScreenshot("album-overview.png")
             val tiles = photos.sortedByDescending { it.dateTakenMillis }.map {
                 composeRule.onNodeWithTag("photo_wall_thumbnail_${it.photoId}").fetchSemanticsNode().boundsInRoot
             }
@@ -308,11 +350,11 @@ class PhotoWallHeatmapActivityTest {
             waitForSettledPage("dock_page_swipe_album")
             composeRule.onNodeWithTag("bottom_dock").assertExists()
             composeRule.onNodeWithTag("bottom_dock")
-                .assertContentDescriptionEquals("固定底部 Dock：相册、热力图、Agent、设置；页面跟随左右滑动并平滑切换")
+                .assertContentDescriptionEquals("固定底部 Dock：相册、热力图、Agent，左右滑动切换页面")
             composeRule.onNodeWithTag("dock_album")
                 .assertContentDescriptionEquals("相册首页")
             composeRule.onNodeWithTag("dock_heatmap").assertExists()
-            composeRule.onNodeWithTag("dock_settings").assertExists()
+            composeRule.onNodeWithTag("dock_settings").assertDoesNotExist()
             composeRule.onNodeWithTag("dock_identity").assertDoesNotExist()
             composeRule.onNodeWithTag("check_similar").assertDoesNotExist()
             composeRule.onNodeWithTag("dock_agent").assertExists()
@@ -320,7 +362,7 @@ class PhotoWallHeatmapActivityTest {
             composeRule.onNodeWithTag("open_agent").assertDoesNotExist()
             composeRule.onNodeWithTag("open_settings").assertDoesNotExist()
             composeRule.onNodeWithTag("open_heatmap_page").assertDoesNotExist()
-            assertDockOrder("dock_album", "dock_heatmap", "dock_agent", "dock_settings")
+            assertDockOrder("dock_album", "dock_heatmap", "dock_agent")
             composeRule.onNodeWithTag("photo_wall_gesture_surface")
                 .assertContentDescriptionEquals("照片墙，从左边缘向右滑动打开年度照片热力图")
                 .performTouchInput {

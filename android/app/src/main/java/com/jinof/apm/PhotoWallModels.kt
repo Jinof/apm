@@ -170,6 +170,21 @@ object PhotoWallOrganizer {
         .thenByDescending { it.dateTakenMillis ?: Long.MIN_VALUE }
         .thenBy(GalleryPhotoCard::photoId)
 
+    internal fun captureSpanLabel(photos: List<GalleryPhotoCard>, zone: ZoneId): String {
+        if (photos.isEmpty()) return "暂无拍摄日期"
+        var oldest = Long.MAX_VALUE
+        var newest = Long.MIN_VALUE
+        for (photo in photos) {
+            val timestamp = photo.dateTakenMillis ?: continue
+            oldest = minOf(oldest, timestamp)
+            newest = maxOf(newest, timestamp)
+        }
+        if (oldest > newest) return "拍摄时间未记录"
+        val first = Instant.ofEpochMilli(oldest).atZone(zone).toLocalDate()
+        val last = Instant.ofEpochMilli(newest).atZone(zone).toLocalDate()
+        return "从 $first - $last 共 ${ChronoUnit.DAYS.between(first, last) + 1} 天"
+    }
+
     fun groupByDay(
         photos: List<GalleryPhotoCard>,
         zoneId: ZoneId,

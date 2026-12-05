@@ -54,20 +54,20 @@ class PhotoAnnotationBadgeTest {
             val badge = rule.onNode(hasTestTag("photo_annotation_badge") and
                 hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
             badge.assertIsDisplayed().assertContentDescriptionEquals("已标注，查看详情")
-            if (tag.startsWith("photo_wall")) {
-                val image = rule.onNodeWithTag("photo_wall_thumbnail_badge-photo").fetchSemanticsNode().boundsInRoot
-                val check = badge.fetchSemanticsNode().boundsInRoot
-                assertTrue(check.left > image.center.x && check.top > image.center.y)
-                assertTrue(check.right < image.right && check.bottom < image.bottom)
+            val tile = if (tag.startsWith("photo_wall")) tag else "result_thumbnail_badge-photo"
+            val image = rule.onNodeWithTag(tile, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val dot = rule.onNode(hasTestTag("photo_annotation_dot") and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+            val bounds = dot.fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.width, bounds.height, 1f)
+            assertTrue(image.right - bounds.right in 0f..bounds.width && image.bottom - bounds.bottom in 0f..bounds.height)
+            val pixels = dot.captureToImage().toPixelMap()
+            val green = pixels[pixels.width / 2, pixels.height / 2]
+            assertTrue(green.green > green.red * 2 && green.green > green.blue * 1.5)
+            for (y in pixels.height / 4 until pixels.height * 3 / 4) for (x in pixels.width / 4 until pixels.width * 3 / 4) {
+                assertEquals("The center of the annotation dot must be solid", green, pixels[x, y])
             }
-            val pixels = badge.captureToImage().toPixelMap()
-            var green = 0
-            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
-                val color = pixels[x, y]
-                if (color.green > color.red * 2 && color.green > color.blue * 1.5) green++
-            }
-            assertTrue("Badge must visibly contain green pixels", green > 100)
-            badge.performTouchInput { click() }
+            assertNotEquals(green, pixels[0, 0])
+            dot.performTouchInput { click(center) }
             rule.onNodeWithTag("annotation_details_dialog").assertIsDisplayed()
             rule.onNodeWithTag("annotation_detail_caption").assertTextEquals(annotation.caption)
             rule.onNodeWithTag("annotation_detail_model").performScrollTo().assertTextEquals("older-model")

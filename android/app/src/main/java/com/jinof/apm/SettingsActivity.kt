@@ -5,8 +5,6 @@ import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -30,14 +28,14 @@ import androidx.lifecycle.ViewModelProvider
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent { ApmTheme { ModelSettingsScreen() } }
+        openDockDestination(DockDestination.AGENT, showAgentSettings = true)
+        finish()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ModelSettingsScreen(isActive: Boolean = true) {
+internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
     val context = LocalContext.current
     val store = remember { SettingsStore(context.applicationContext) }
     val editor = remember(context) {
@@ -50,8 +48,10 @@ internal fun ModelSettingsScreen(isActive: Boolean = true) {
         if (editor.apiTesting) return
         if (editor.dirty) discardChanges = true else { editor.closeEditor(); status = "" }
     }
-    // A retained editor must only handle Back while its Dock page is visible.
-    BackHandler(enabled = isActive && editor.editing) { returnToList() }
+    fun navigateUp() {
+        if (editor.editing) returnToList() else onBackToAgent()
+    }
+    BackHandler(enabled = isActive, onBack = ::navigateUp)
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -61,9 +61,10 @@ internal fun ModelSettingsScreen(isActive: Boolean = true) {
                     editor.profiles.profiles.none { it.id == editor.draft.id }
                 ) "新增 API" else "编辑 API") },
                 navigationIcon = {
-                    if (editor.editing) IconButton(enabled = !editor.apiTesting, onClick = ::returnToList,
-                        modifier = Modifier.testTag("api_editor_back")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回 API 列表")
+                    IconButton(enabled = !editor.apiTesting, onClick = ::navigateUp,
+                        modifier = Modifier.testTag(if (editor.editing) "api_editor_back" else "settings_back_to_agent")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = if (editor.editing) "返回 API 列表" else "返回 Agent")
                     }
                 },
             )

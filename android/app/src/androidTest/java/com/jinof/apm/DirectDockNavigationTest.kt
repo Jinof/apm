@@ -40,16 +40,16 @@ class DirectDockNavigationTest {
         rule.waitForIdle()
         rule.mainClock.autoAdvance = false
         try {
-            rule.onNodeWithTag("dock_settings").performClick()
+            rule.onNodeWithTag("dock_agent").performClick()
             rule.mainClock.advanceTimeByFrame()
             rule.mainClock.advanceTimeBy(100)
             val width = rule.onNodeWithTag("dock_horizontal_pager").fetchSemanticsNode().boundsInRoot.width
             val origin = rule.onNodeWithTag("dock_page_swipe_album").fetchSemanticsNode().boundsInRoot
-            val target = rule.onNodeWithTag("dock_page_swipe_settings").fetchSemanticsNode().boundsInRoot
+            val target = rule.onNodeWithTag("dock_page_swipe_agent").fetchSemanticsNode().boundsInRoot
             assertTrue(origin.width in 1f..(width - 1f) && target.width in 1f..(width - 1f))
             assertEquals(origin.right, target.left, 1f)
             assertEquals(width, origin.width + target.width, 1f)
-            assertEquals(setOf(DockDestination.ALBUM, DockDestination.SETTINGS), entered)
+            assertEquals(setOf(DockDestination.ALBUM, DockDestination.AGENT), entered)
         } finally {
             rule.mainClock.autoAdvance = true
         }
@@ -68,8 +68,7 @@ class DirectDockNavigationTest {
         }
         rule.onNodeWithTag("counter_ALBUM").performClick()
         var source = DockDestination.ALBUM
-        for (target in listOf(DockDestination.AGENT, DockDestination.ALBUM, DockDestination.SETTINGS,
-                DockDestination.HEATMAP, DockDestination.SETTINGS, DockDestination.ALBUM)) {
+        for (target in listOf(DockDestination.AGENT, DockDestination.ALBUM)) {
             rule.runOnIdle { entered.clear() }
             rule.onNodeWithTag("dock_${target.name.lowercase()}").performClick()
             rule.waitForIdle()

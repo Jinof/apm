@@ -1,5 +1,8 @@
 package com.jinof.apm
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -87,12 +90,21 @@ class AlbumSearchLayoutTest {
         val result = AgentSearchResult(AgentSearchPlan("查找公园", listOf("公园"), "any"),
             listOf(SearchSkillInvocation("公园", 2)), listOf(first, second))
         var opened: PhotoCard? = null
+        var settingsOpened = false
         rule.setContent {
             ApmTheme {
-                AgentSearchScreen(AgentUiState(result = result), GalleryUiState(), {}, {}, {}, {}, {},
-                    onPhoto = { opened = it })
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    AgentSearchScreen(AgentUiState(result = result), GalleryUiState(), {}, {}, {}, {}, {},
+                        onPhoto = { opened = it }, onSettings = { settingsOpened = true })
+                }
             }
         }
+        val title = rule.onNodeWithTag("agent_title").fetchSemanticsNode().boundsInRoot
+        val settings = rule.onNodeWithTag("agent_settings")
+        val action = settings.fetchSemanticsNode().boundsInRoot
+        assertTrue(action.left > title.right && action.center.y in title.top..title.bottom)
+        settings.performClick()
+        rule.runOnIdle { assertTrue(settingsOpened) }
         rule.onNodeWithTag("agent_content").performScrollToKey(second.photoId)
         rule.onNodeWithTag("result_thumbnail_p2", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithTag("search_result_p2").performClick()

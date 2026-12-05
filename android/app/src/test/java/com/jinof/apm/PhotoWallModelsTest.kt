@@ -4,12 +4,27 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
 class PhotoWallModelsTest {
     private val zoneId = ZoneId.of("Asia/Shanghai")
+
+    @Test
+    fun albumSpanCountsInclusiveLocalDatesAcrossDaylightSavingAndIgnoresUnknownDates() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val earliest = card("early", Instant.parse("2026-03-08T07:59:00Z").toEpochMilli())
+        val latest = card("late", Instant.parse("2026-03-09T07:01:00Z").toEpochMilli())
+        val unknown = card("unknown", null)
+        val photos = listOf(latest, unknown, earliest)
+        assertEquals("从 2026-03-07 - 2026-03-09 共 3 天", PhotoWallOrganizer.captureSpanLabel(photos, zone))
+        assertEquals("从 2026-03-08 - 2026-03-09 共 2 天", PhotoWallOrganizer.captureSpanLabel(photos, ZoneId.of("UTC")))
+        assertEquals("从 2026-03-09 - 2026-03-09 共 1 天", PhotoWallOrganizer.captureSpanLabel(listOf(unknown, latest), zone))
+        assertEquals("拍摄时间未记录", PhotoWallOrganizer.captureSpanLabel(listOf(unknown), zone))
+        assertEquals("暂无拍摄日期", PhotoWallOrganizer.captureSpanLabel(emptyList(), zone))
+    }
 
     @Test
     fun scrubRangeIncludesHeaderOffsetsPartialLastRowsAndBothEnds() {

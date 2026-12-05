@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -51,7 +52,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -77,8 +77,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -131,6 +133,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var startup: AppStartup
     private var selectedPhotoRange by mutableStateOf<PhotoHeatmapSelection?>(null)
     private var requestedDockDestination by mutableStateOf(DockDestination.ALBUM)
+    private var agentSettingsOpen by mutableStateOf(false)
     private lateinit var calendarReceiver: BroadcastReceiver
     private var firstResume = true
     private var pickingPhotos = false
@@ -168,6 +171,7 @@ class MainActivity : ComponentActivity() {
         val navigation = savedInstanceState?.getBundle("navigation")?.let { Intent().putExtras(it) } ?: intent
         selectedPhotoRange = navigation.photoHeatmapSelection()
         requestedDockDestination = navigation.dockDestination()
+        agentSettingsOpen = navigation.showsAgentSettings()
         enableEdgeToEdge()
         database = ApmDatabase(applicationContext)
         selectionSession = ViewModelProvider(this)[AnnotationSelectionSession::class.java]
@@ -214,18 +218,29 @@ class MainActivity : ComponentActivity() {
                             },
                         )
 
-                        DockDestination.AGENT -> AgentSearchScreen(
-                            state = agentController.state,
-                            gallery = uiState,
-                            onSelectPhotos = ::selectPhotosForAnnotation,
-                            onAnnotateSelected = { startAnnotation(AnnotationScope.SELECTED) },
-                            onAnnotateAll = ::onAnnotateAllRequested,
-                            onRequestChange = agentController::changeRequest,
-                            onRun = agentController::runAgent,
-                            onPhoto = { photo -> openPhoto(photo.photoId, photo.uri) },
-                        )
-
-                        DockDestination.SETTINGS -> ModelSettingsScreen(isActive = requestedDockDestination == DockDestination.SETTINGS)
+                        DockDestination.AGENT -> {
+                            val childState = rememberSaveableStateHolder()
+                            childState.SaveableStateProvider(if (agentSettingsOpen) "settings" else "home") {
+                                if (agentSettingsOpen) {
+                                    ModelSettingsScreen(
+                                        isActive = requestedDockDestination == DockDestination.AGENT,
+                                        onBackToAgent = { agentSettingsOpen = false },
+                                    )
+                                } else {
+                                    AgentSearchScreen(
+                                        state = agentController.state,
+                                        gallery = uiState,
+                                        onSelectPhotos = ::selectPhotosForAnnotation,
+                                        onAnnotateSelected = { startAnnotation(AnnotationScope.SELECTED) },
+                                        onAnnotateAll = ::onAnnotateAllRequested,
+                                        onRequestChange = agentController::changeRequest,
+                                        onRun = agentController::runAgent,
+                                        onPhoto = { photo -> openPhoto(photo.photoId, photo.uri) },
+                                        onSettings = ::openAgentSettings,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -255,7 +270,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val navigation = Intent().putDockDestination(requestedDockDestination)
+        val navigation = Intent().putDockDestination(requestedDockDestination, agentSettingsOpen)
         selectedPhotoRange?.let(navigation::putPhotoHeatmapSelection)
         outState.putBundle("navigation", navigation.extras)
     }
@@ -265,6 +280,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         selectedPhotoRange = intent.photoHeatmapSelection()
         requestedDockDestination = intent.dockDestination()
+        if (requestedDockDestination == DockDestination.AGENT) agentSettingsOpen = intent.showsAgentSettings()
     }
 
     override fun onResume() {
@@ -378,22 +394,28 @@ class MainActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun openAgentSettings() {
+        agentSettingsOpen = true
+        requestedDockDestination = DockDestination.AGENT
+    }
+
     private fun validatedInferenceConfig(): InferenceConfig? {
         val config = try {
             EndpointPolicy.validate(settingsStore.load())
         } catch (error: Exception) {
             updateStatus("模型配置无效：${error.message}")
-            requestedDockDestination = DockDestination.SETTINGS
+            openAgentSettings()
             return null
         }
         return config
     }
 
-    private fun publishAnnotationTask(task: AnnotationTaskProgress, photos: List<GalleryPhotoCard>? = null) {
-        if (photos != null) catalogPhotos = photos
+    private fun publishAnnotationTask(task: AnnotationTaskProgress, annotatedPhotos: List<GalleryPhotoCard>? = null) {
+        // Only annotations change during a batch. The catalog worker already published its dates.
+        if (annotatedPhotos != null) catalogPhotos = annotatedPhotos
         runOnUiThread {
             if (!isDestroyed && !isFinishing) {
-                uiState = uiState.copy(annotationTask = task, galleryPhotos = photos ?: uiState.galleryPhotos)
+                uiState = uiState.copy(annotationTask = task, galleryPhotos = annotatedPhotos ?: uiState.galleryPhotos)
             }
         }
     }
@@ -430,8 +452,8 @@ class MainActivity : ComponentActivity() {
                 val pending = if (scope == AnnotationScope.SELECTED) {
                     database.pendingSelectedPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions)
                 } else database.pendingAllPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions)
-                if (scanReport != null) publishLibraryState()
-                var gallery = catalogPhotos ?: database.galleryPhotos()
+                if (scanReport != null || catalogPhotos == null) publishLibraryState()
+                var gallery = checkNotNull(catalogPhotos)
                 task = task.copy(total = pending.size, skipped = (scopeCount - pending.size).coerceAtLeast(0), phase = "标注中")
                     .log("待标注 ${pending.size} 张，跳过 ${scopeCount - pending.size} 张", SystemClock.elapsedRealtime())
                 publishAnnotationTask(task, gallery)
@@ -565,7 +587,9 @@ class MainActivity : ComponentActivity() {
                 .sortedWith(PhotoWallOrganizer.captureOrder)
         }
         catalogPhotos = photos
-        val prepared = database.preparedHeatmap()
+        val zone = ZoneId.systemDefault()
+        val span = PhotoWallOrganizer.captureSpanLabel(photos, zone)
+        val prepared = database.preparedHeatmap(zone)
         val availability = SearchAvailability.fromGallery(photos)
         val selected = database.annotationSelectionCount()
         val query = uiState.activeSearchQuery?.takeIf { availability.enabled }
@@ -582,6 +606,8 @@ class MainActivity : ComponentActivity() {
                 activeSearchQuery = activeQuery,
                 results = if (activeQuery == query) cards else current.results,
                 galleryPhotos = photos,
+                captureZone = zone,
+                captureSpan = span,
                 search = availability,
                 selectedCount = selected,
                 busy = busy.get(),
@@ -637,7 +663,7 @@ internal fun GalleryScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var headerHeight by rememberSaveable { mutableIntStateOf(0) }
     val gap = 2.dp
-    val zone = ZoneId.systemDefault()
+    val zone = state.captureZone
     val photos = remember(state.galleryPhotos, selectedRange, zone) {
         if (selectedRange == null) state.galleryPhotos else state.galleryPhotos.filter { photo ->
             selectedRange.contains(photo.dateTakenMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() })
@@ -686,12 +712,16 @@ internal fun GalleryScreen(
             item(key = "album_header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                 Column(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }) {
                     if (state.catalogError == null || state.galleryPhotos.isNotEmpty()) {
-                        Text(
-                            "${state.galleryPhotos.size} 张照片",
-                            modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 12.dp)
-                                .testTag("album_total"),
-                            style = MaterialTheme.typography.titleLarge,
-                        )
+                        Column(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                            horizontalAlignment = AbsoluteAlignment.Left,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("${state.galleryPhotos.size} 张照片", Modifier.testTag("album_total"),
+                                style = MaterialTheme.typography.titleLarge)
+                            Text(state.captureSpan, Modifier.testTag("album_capture_span"),
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (selectedRange != null) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -704,15 +734,6 @@ internal fun GalleryScreen(
                     }
                     state.catalogError?.let { error ->
                         Text(error, Modifier.padding(16.dp).testTag("album_read_error"))
-                    }
-                    photos.firstOrNull()?.let { latest ->
-                        Text(
-                            formatCaptureDate(latest.dateTakenMillis, zone),
-                            modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 6.dp)
-                                .testTag("album_latest_date"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -1042,18 +1063,22 @@ private fun Thumbnail(
         }
         if (annotating) {
             CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(if (compact) 2.dp else 6.dp).size(if (compact) 20.dp else 32.dp)
+                modifier = Modifier.align(AbsoluteAlignment.BottomRight).padding(if (compact) 2.dp else 6.dp).size(if (compact) 20.dp else 32.dp)
                     .background(Color.White, CircleShape).padding(3.dp)
                     .semantics { this.contentDescription = "正在标注" }
                     .testTag("photo_annotation_running"),
                 color = Color(0xFF15803D), strokeWidth = 3.dp,
             )
         } else if (details != null) {
-            IconButton(onClick = { detailsOpen = true }, modifier = Modifier.align(Alignment.BottomEnd)
+            IconButton(onClick = { detailsOpen = true }, modifier = Modifier.align(AbsoluteAlignment.BottomRight)
                 .padding(2.dp).size(if (compact) 26.dp else 40.dp).semantics { this.contentDescription = "已标注，查看详情" }
                 .testTag("photo_annotation_badge")) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color(0xFF15803D),
-                    modifier = Modifier.size(if (compact) 20.dp else 32.dp).background(Color.White, CircleShape))
+                Box(Modifier.fillMaxSize().padding(3.dp), contentAlignment = AbsoluteAlignment.BottomRight) {
+                    Spacer(Modifier.size(if (compact) 11.dp else 13.dp)
+                        .background(Color(0xFF15803D), CircleShape)
+                        .border(1.dp, Color.White, CircleShape)
+                        .testTag("photo_annotation_dot"))
+                }
             }
         }
     }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -27,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val EXTRA_DOCK_DESTINATION = "apm_dock_destination"
+private const val EXTRA_AGENT_SETTINGS = "apm_agent_settings"
+private const val LEGACY_SETTINGS = "SETTINGS"
 private const val PAGER_SNAP_POSITIONAL_THRESHOLD = 0.32f
 private val PAGER_SETTLE_ANIMATION_SPEC = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -72,24 +74,27 @@ internal enum class DockDestination(val label: String) {
     ALBUM("相册"),
     HEATMAP("热力图"),
     AGENT("Agent"),
-    SETTINGS("设置"),
 }
 
-internal fun Context.openDockDestination(destination: DockDestination) {
+internal fun Context.openDockDestination(destination: DockDestination, showAgentSettings: Boolean = false) {
     startActivity(
         Intent(this, MainActivity::class.java)
-            .putDockDestination(destination)
+            .putDockDestination(destination, showAgentSettings)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
     )
 }
 
-internal fun Intent.putDockDestination(destination: DockDestination): Intent =
-    putExtra(EXTRA_DOCK_DESTINATION, destination.name)
+internal fun Intent.putDockDestination(destination: DockDestination, showAgentSettings: Boolean = false): Intent =
+    putExtra(EXTRA_DOCK_DESTINATION, destination.name).putExtra(EXTRA_AGENT_SETTINGS, showAgentSettings)
 
-internal fun Intent.dockDestination(): DockDestination =
-    getStringExtra(EXTRA_DOCK_DESTINATION)
-        ?.let { name -> DockDestination.entries.firstOrNull { it.name == name } }
-        ?: DockDestination.ALBUM
+internal fun Intent.showsAgentSettings(): Boolean =
+    getBooleanExtra(EXTRA_AGENT_SETTINGS, false) || getStringExtra(EXTRA_DOCK_DESTINATION) == LEGACY_SETTINGS
+
+internal fun Intent.dockDestination(): DockDestination {
+    val name = getStringExtra(EXTRA_DOCK_DESTINATION)
+    return if (name == LEGACY_SETTINGS) DockDestination.AGENT
+        else DockDestination.entries.firstOrNull { it.name == name } ?: DockDestination.ALBUM
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -100,10 +105,10 @@ internal fun AppDockPager(
     pageContent: @Composable (DockDestination, (DockDestination) -> Unit) -> Unit,
 ) {
     val destinations = DockDestination.entries
-    val pagerState = rememberPagerState(
-        initialPage = requestedDestination.ordinal,
-        pageCount = { destinations.size },
-    )
+    // Restore logical navigation from the Activity when the set of tabs changes.
+    val pagerState = key(destinations.size) {
+        rememberPagerState(initialPage = requestedDestination.ordinal, pageCount = { destinations.size })
+    }
     val scope = rememberCoroutineScope()
     val navigationState = remember { PagerNavigationState() }
     val navigate: (DockDestination) -> Unit = remember(pagerState, scope, navigationState) {
@@ -218,7 +223,7 @@ internal fun AppBottomDock(
         modifier = Modifier
             .testTag("bottom_dock")
             .semantics {
-                contentDescription = "固定底部 Dock：相册、热力图、Agent、设置；页面跟随左右滑动并平滑切换"
+                contentDescription = "固定底部 Dock：相册、热力图、Agent，左右滑动切换页面"
             },
     ) {
         destinations.forEach { destination ->
@@ -231,14 +236,8 @@ internal fun AppBottomDock(
                             DockDestination.ALBUM -> Icons.Outlined.PhotoLibrary
                             DockDestination.HEATMAP -> Icons.Outlined.GridView
                             DockDestination.AGENT -> Icons.Outlined.SmartToy
-                            DockDestination.SETTINGS -> Icons.Outlined.Settings
                         },
-                        contentDescription = when (destination) {
-                            DockDestination.ALBUM -> "相册首页"
-                            DockDestination.HEATMAP -> "年度热力图"
-                            DockDestination.AGENT -> "Agent"
-                            DockDestination.SETTINGS -> "模型设置"
-                        },
+                        contentDescription = destination.contentDescription(),
                     )
                 },
                 label = { Text(destination.label) },
@@ -254,19 +253,16 @@ private fun DockDestination.pageTestTag(): String = when (this) {
     DockDestination.ALBUM -> "dock_page_swipe_album"
     DockDestination.HEATMAP -> "dock_page_swipe_heatmap"
     DockDestination.AGENT -> "dock_page_swipe_agent"
-    DockDestination.SETTINGS -> "dock_page_swipe_settings"
 }
 
 private fun DockDestination.testTag(): String = when (this) {
     DockDestination.ALBUM -> "dock_album"
     DockDestination.HEATMAP -> "dock_heatmap"
     DockDestination.AGENT -> "dock_agent"
-    DockDestination.SETTINGS -> "dock_settings"
 }
 
 private fun DockDestination.contentDescription(): String = when (this) {
     DockDestination.ALBUM -> "相册首页"
     DockDestination.HEATMAP -> "年度热力图"
     DockDestination.AGENT -> "Agent"
-    DockDestination.SETTINGS -> "模型设置"
 }

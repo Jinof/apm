@@ -47,14 +47,15 @@ class AlbumScrollTest {
         val photos = List(240) { photo(it, dated = it < 180) }
         showAlbum({ photos })
         val count = rule.onNodeWithTag("album_total").assertTextEquals("240 张照片").fetchSemanticsNode().boundsInRoot
-        val date = rule.onNodeWithTag("album_latest_date").assertTextEquals(latest.toString()).fetchSemanticsNode().boundsInRoot
+        val date = rule.onNodeWithTag("album_capture_span").assertTextEquals("从 ${latest.minusDays(179)} - $latest 共 180 天").fetchSemanticsNode().boundsInRoot
         val first = tile("p0").fetchSemanticsNode().boundsInRoot
-        assertEquals(wall.fetchSemanticsNode().boundsInRoot.center.x, count.center.x, 1f)
+        assertEquals(count.left, date.left, 1f)
+        assertTrue(count.left < wall.fetchSemanticsNode().boundsInRoot.width * 0.10f)
         assertTrue(count.bottom <= date.top && date.bottom <= first.top)
         floating.assertDoesNotExist()
 
         rule.runOnIdle { scope.launch { grid.scrollToItem(0, 12) } }
-        rule.onNodeWithTag("album_latest_date").assertIsDisplayed()
+        rule.onNodeWithTag("album_capture_span").assertIsDisplayed()
         floating.assertDoesNotExist()
 
         // Grid item zero is the header. Leave half of the row starting with photo 70 visible.
@@ -69,7 +70,7 @@ class AlbumScrollTest {
         wall.performScrollToIndex(0)
         floating.assertDoesNotExist()
         rule.onNodeWithTag("album_total").assertIsDisplayed()
-        rule.onNodeWithTag("album_latest_date").assertTextEquals(latest.toString())
+        rule.onNodeWithTag("album_capture_span").assertTextEquals("从 ${latest.minusDays(179)} - $latest 共 180 天")
     }
 
     @Test fun emptyUndatedAndFilteredAlbumsShowTheRightCountAndDate() {
@@ -77,10 +78,10 @@ class AlbumScrollTest {
         val range = mutableStateOf<PhotoHeatmapSelection?>(null)
         showAlbum({ photos.value }, range = { range.value })
         rule.onNodeWithTag("album_total").assertTextEquals("0 张照片")
-        rule.onNodeWithTag("album_latest_date").assertDoesNotExist()
+        rule.onNodeWithTag("album_capture_span").assertTextEquals("暂无拍摄日期")
         floating.assertDoesNotExist()
         rule.runOnIdle { photos.value = listOf(photo(0, dated = false)) }
-        rule.onNodeWithTag("album_latest_date").assertTextEquals("拍摄时间未记录")
+        rule.onNodeWithTag("album_capture_span").assertTextEquals("拍摄时间未记录")
 
         val selected = latest.minusDays(8)
         rule.runOnIdle {
@@ -88,7 +89,7 @@ class AlbumScrollTest {
             range.value = PhotoHeatmapSelection(PhotoHeatmapGranularity.DAY, selected, selected, 1)
         }
         rule.onNodeWithTag("album_total").assertTextEquals("36 张照片")
-        rule.onNodeWithTag("album_latest_date").assertTextEquals(selected.toString())
+        rule.onNodeWithTag("album_capture_span").assertTextEquals("从 ${latest.minusDays(35)} - $latest 共 36 天")
         tile("p8").assertIsDisplayed()
         floating.assertDoesNotExist()
     }

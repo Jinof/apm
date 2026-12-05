@@ -1,5 +1,6 @@
 package com.jinof.apm
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.ui.test.*
@@ -27,7 +28,7 @@ class ApiConnectionSettingsTest {
 
     @Test fun testsUnsavedDraftWithGeneratedImageAndBlocksDuplicateRequests() = withSettings { saved ->
         MockChatConnectionServer(holdResponse = true).use { server ->
-            ActivityScenario.launch(SettingsActivity::class.java).use { activity ->
+            launchSettings().use { activity ->
                 fillDraft(server)
                 assertEquals(0, server.requests.size)
                 reveal("test_model_api").performClick()
@@ -72,7 +73,7 @@ class ApiConnectionSettingsTest {
 
     @Test fun reportsAuthenticationAndSchemaFailuresThenCanRetry() = withSettings { saved ->
         MockChatConnectionServer().use { server ->
-            ActivityScenario.launch(SettingsActivity::class.java).use {
+            launchSettings().use {
                 fillDraft(server)
                 server.status = 401
                 reveal("test_model_api").performClick()
@@ -94,7 +95,7 @@ class ApiConnectionSettingsTest {
 
     @Test fun requiresConsentAndRecommendationsOnlyFillTheDraft() = withSettings { saved ->
         MockChatConnectionServer().use { server ->
-            ActivityScenario.launch(SettingsActivity::class.java).use {
+            launchSettings().use {
                 fillDraft(server, consent = false)
                 reveal("test_model_api").performClick()
                 awaitResult("请允许将照片和搜索请求发送到此 API")
@@ -119,7 +120,7 @@ class ApiConnectionSettingsTest {
                 val store = SettingsStore(context)
                 val homeConfig = InferenceConfig(home.endpoint, "home-model", true, "home-test-key", concurrency = 2)
                 store.save(homeConfig)
-                ActivityScenario.launch(SettingsActivity::class.java).use { activity ->
+                launchSettings().use { activity ->
                     reveal("add_api_profile").performClick()
                     reveal("endpoint_input").assert(SemanticsMatcher.expectValue(
                         androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
@@ -188,7 +189,7 @@ class ApiConnectionSettingsTest {
                     rule.onNodeWithTag("confirm_delete_profile").performClick()
                     assertEquals(ApiProfiles.single(homeConfig), store.loadProfiles())
                 }
-                ActivityScenario.launch(SettingsActivity::class.java).use {
+                launchSettings().use {
                     reveal("active_api_profile").assertTextEquals("当前使用：默认配置")
                 }
             }
@@ -199,7 +200,7 @@ class ApiConnectionSettingsTest {
         val store = SettingsStore(context)
         store.saveProfile("away", "外出", InferenceConfig("https://example.test/v1", "away", false, "away-key"))
         val original = java.io.File(context.noBackupFilesDir, "external-api.enc").readBytes()
-        ActivityScenario.launch(SettingsActivity::class.java).use { activity ->
+        launchSettings().use { activity ->
             reveal("edit_profile_default").performClick()
             reveal("model_input").performTextReplacement("unsaved-model")
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -226,7 +227,7 @@ class ApiConnectionSettingsTest {
         repeat(14) { index -> store.saveProfile("list-$index", "外出配置 $index 很长的名字",
             InferenceConfig("https://long-host-$index.example.test/proxy/path/v1", "long-model-name-$index", false, "private-secret-$index")) }
         val before = java.io.File(context.noBackupFilesDir, "external-api.enc").readBytes()
-        ActivityScenario.launch(SettingsActivity::class.java).use {
+        launchSettings().use {
             rule.onNodeWithTag("api_profile_editor").assertDoesNotExist()
             rule.onNodeWithTag("endpoint_input").assertDoesNotExist()
             val add = reveal("add_api_profile").fetchSemanticsNode().boundsInRoot
@@ -250,7 +251,7 @@ class ApiConnectionSettingsTest {
     @Test fun invalidAddStaysInEditorAndCancelPreservesSavedConfiguration() = withSettings { saved ->
         val file = java.io.File(context.noBackupFilesDir, "external-api.enc")
         val before = file.readBytes()
-        ActivityScenario.launch(SettingsActivity::class.java).use {
+        launchSettings().use {
             reveal("add_api_profile").performClick()
             rule.onNodeWithTag("api_settings_list").assertDoesNotExist()
             reveal("endpoint_input").performTextReplacement("not a URL")
@@ -268,6 +269,13 @@ class ApiConnectionSettingsTest {
         }
     }
 
+    private fun launchSettings(): ActivityScenario<MainActivity> {
+        val intent = Intent(context, MainActivity::class.java).putDockDestination(DockDestination.AGENT, showAgentSettings = true)
+        val scenario = ActivityScenario.launch<MainActivity>(intent)
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("add_api_profile").fetchSemanticsNodes().isNotEmpty() }
+        return scenario
+    }
+
     private fun fillDraft(server: MockChatConnectionServer, consent: Boolean = true) {
         reveal("edit_profile_default").performClick()
         reveal("endpoint_input").performTextReplacement(server.endpoint)
@@ -277,6 +285,9 @@ class ApiConnectionSettingsTest {
     }
 
     private fun reveal(tag: String): SemanticsNodeInteraction {
+        rule.waitUntil(10_000) {
+            rule.onAllNodes(hasTestTag("api_profile_editor") or hasTestTag("api_settings_list")).fetchSemanticsNodes().isNotEmpty()
+        }
         val node = rule.onNodeWithTag(tag)
         if (runCatching { node.assertIsDisplayed() }.isSuccess) return node
         if (rule.onAllNodesWithTag("api_profile_editor").fetchSemanticsNodes().isNotEmpty()) node.performScrollTo()

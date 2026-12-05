@@ -16,9 +16,11 @@ from pathlib import Path
 
 PACKAGE = "com.jinof.apm"
 PAGES = ("相册", "热力图", "Agent", "设置")
-# Each ordered pair occurs once in the tap circuit. Swipes are adjacent.
-TAPS = (1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3, 0)
-SWIPES = (1, 2, 3, 2, 1, 0)
+# Each ordered pair occurs once. Keep the old circuit for historical four-page builds.
+TAP_CIRCUITS = {
+    3: (1, 2, 0, 2, 1, 0),
+    4: (1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3, 0),
+}
 TIMESTAMPS = (
     "IntendedVsync", "Vsync", "PerformTraversalsStart", "DrawStart",
     "SyncQueued", "FrameDeadline", "FrameCompleted",
@@ -38,9 +40,11 @@ def bounds(node):
 def dock_layout(root):
     dock = next(node for node in root.iter("node")
                 if node.get("content-desc", "").startswith("固定底部 Dock"))
+    labels = {node.get("text"): node for node in dock.iter("node") if node.get("text") in PAGES}
+    pages = PAGES if "设置" in labels else PAGES[:3]
     centers = []
-    for page in PAGES:
-        label = next(node for node in dock.iter("node") if node.get("text") == page)
+    for page in pages:
+        label = labels[page]
         left, top, right, bottom = bounds(label)
         centers.append(((left + right) // 2, (top + bottom) // 2))
     return centers
@@ -118,7 +122,9 @@ def main():
     area = page_bounds(root, 0)
     centers = dock_layout(root)
     source = 0
-    routes = (("first-tap", (1, 2, 3)),) if args.first_visits else (("tap", TAPS), ("swipe", SWIPES))
+    count = len(centers)
+    swipes = (*range(1, count), *range(count - 2, -1, -1))
+    routes = (("first-tap", range(1, count)),) if args.first_visits else (("tap", TAP_CIRCUITS[count]), ("swipe", swipes))
     with args.output.open("x", newline="", encoding="utf-8") as output:
         writer = csv.writer(output)
         writer.writerow(("round", "gesture", "source", "destination", *TIMESTAMPS))
