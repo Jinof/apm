@@ -1,6 +1,10 @@
 package com.jinof.apm
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
@@ -26,8 +30,8 @@ class AlbumSearchLayoutTest {
 
     @Test fun resultRowsShowOneThumbnailAndOnlyWrappingTagsAndCategories() {
         val results = listOf(first, second)
-        showSearch(GalleryUiState(query = "公园", activeSearchQuery = "公园", results = results,
-            galleryPhotos = results.map(::galleryPhoto), search = SearchAvailability.derive(2, emptyList())))
+        showSearch(GalleryUiState(galleryPhotos = results.map(::galleryPhoto), search = SearchAvailability.derive(2, emptyList())),
+            AlbumSearchState(query = "公园", result = KeywordSearchResults(results)))
         val row = rule.onNodeWithTag("search_result_p1").fetchSemanticsNode().boundsInRoot
         val next = rule.onNodeWithTag("search_result_p2").fetchSemanticsNode().boundsInRoot
         assertTrue(next.top >= row.bottom)
@@ -49,8 +53,8 @@ class AlbumSearchLayoutTest {
         val rest = (3..66).map { photo(it, listOf("公园", "编号${it.toString().padStart(2, '0')}")) }
         val photos = (listOf(first, second) + rest).map(::galleryPhoto)
         var selected = ""
-        showSearch(GalleryUiState(query = "原查询", activeSearchQuery = "原查询", results = listOf(first),
-            galleryPhotos = photos, search = SearchAvailability.fromGallery(photos)), onTag = { selected = it })
+        showSearch(GalleryUiState(galleryPhotos = photos, search = SearchAvailability.fromGallery(photos)),
+            AlbumSearchState(query = "原查询", result = KeywordSearchResults(listOf(first))), onTag = { selected = it })
         val button = rule.onNodeWithTag("all_tags_button")
         val submit = rule.onNodeWithContentDescription("提交搜索", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val browse = button.fetchSemanticsNode().boundsInRoot
@@ -89,13 +93,27 @@ class AlbumSearchLayoutTest {
     @Test fun agentResultsUseThePhotoRowAndOpenTheSelectedPhoto() {
         val result = AgentSearchResult(AgentSearchPlan("查找公园", listOf("公园"), "any"),
             listOf(SearchSkillInvocation("公园", 2)), listOf(first, second))
-        var opened: PhotoCard? = null
+        var opened: Pair<String, String>? = null
+        val photos = result.photos.map(::galleryPhoto)
+        showSearch(GalleryUiState(galleryPhotos = photos, search = SearchAvailability.fromGallery(photos)),
+            AlbumSearchState(query = "周末去哪儿散步", agentEnabled = true, result = result),
+            onPhoto = { id, uri -> opened = id to uri }, direction = LayoutDirection.Rtl)
+        val title = rule.onNodeWithTag("album_search_title").fetchSemanticsNode().boundsInRoot
+        val toggle = rule.onNodeWithTag("album_agent_search_switch").assertIsOn().fetchSemanticsNode().boundsInRoot
+        assertTrue(toggle.left >= title.right && toggle.center.y in title.top..title.bottom)
+        rule.onNodeWithTag("album_agent_plan").assertTextEquals("查找公园")
+        rule.onNodeWithTag("album_search").performScrollToKey(second.photoId)
+        rule.onNodeWithTag("result_thumbnail_p2", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("search_result_p2").performClick()
+        rule.runOnIdle { assertEquals(second.photoId to second.uri, opened) }
+    }
+
+    @Test fun agentPageContainsAnnotationAndSettings() {
         var settingsOpened = false
         rule.setContent {
             ApmTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    AgentSearchScreen(AgentUiState(result = result), GalleryUiState(), {}, {}, {}, {}, {},
-                        onPhoto = { opened = it }, onSettings = { settingsOpened = true })
+                    AgentScreen(GalleryUiState(), {}, {}, {}, onSettings = { settingsOpened = true })
                 }
             }
         }
@@ -105,10 +123,10 @@ class AlbumSearchLayoutTest {
         assertTrue(action.left > title.right && action.center.y in title.top..title.bottom)
         settings.performClick()
         rule.runOnIdle { assertTrue(settingsOpened) }
-        rule.onNodeWithTag("agent_content").performScrollToKey(second.photoId)
-        rule.onNodeWithTag("result_thumbnail_p2", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithTag("search_result_p2").performClick()
-        rule.runOnIdle { assertEquals(second, opened) }
+        rule.onNodeWithTag("annotate_selected").assertIsDisplayed()
+        rule.onNodeWithTag("annotate_all").assertIsDisplayed()
+        rule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        rule.onNodeWithTag("album_agent_search_switch").assertDoesNotExist()
     }
 
     private fun assertWrappedInFull(node: SemanticsNodeInteraction, text: String) {
@@ -122,9 +140,21 @@ class AlbumSearchLayoutTest {
         }
     }
 
-    private fun showSearch(state: GalleryUiState, onTag: (String) -> Unit = {}) {
+    private fun showSearch(
+        state: GalleryUiState,
+        initial: AlbumSearchState = AlbumSearchState(),
+        onTag: (String) -> Unit = {},
+        onPhoto: (String, String) -> Unit = { _, _ -> },
+        direction: LayoutDirection = LayoutDirection.Ltr,
+    ) {
         rule.setContent {
-            ApmTheme { GalleryScreen(state, {}, {}, onTag, {}, null, {}, { _, _ -> }) }
+            var search by remember { mutableStateOf(initial) }
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                ApmTheme {
+                    GalleryScreen(state, search, { search = search.copy(open = it) }, { search = search.copy(agentEnabled = it) },
+                        { search = search.copy(query = it) }, onTag, {}, null, {}, onPhoto)
+                }
+            }
         }
         rule.onNodeWithTag("open_album_search").performClick()
     }

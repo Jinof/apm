@@ -15,11 +15,17 @@ data class SearchSkillInvocation(
     val resultCount: Int,
 )
 
+sealed interface PhotoSearchResults {
+    val photos: List<PhotoCard>
+}
+
+internal data class KeywordSearchResults(override val photos: List<PhotoCard>) : PhotoSearchResults
+
 data class AgentSearchResult(
     val plan: AgentSearchPlan,
     val invocations: List<SearchSkillInvocation>,
-    val photos: List<PhotoCard>,
-)
+    override val photos: List<PhotoCard>,
+) : PhotoSearchResults
 
 fun interface AgentPlanner {
     fun plan(request: String): AgentSearchPlan
@@ -42,49 +48,55 @@ class SearchAgent(
     private val planner: AgentPlanner,
     private val searchSkill: PhotoSearchSkill,
 ) {
-    fun run(request: String): AgentSearchResult {
-        val normalizedRequest = request.trim()
-        require(normalizedRequest.isNotEmpty()) { "Agent 请求不能为空" }
-        require(normalizedRequest.length <= 500) { "Agent 请求最多 500 个字符" }
-        val plan = validatePlan(planner.plan(normalizedRequest))
-        val executions = plan.queries.map { query -> query to searchSkill.invoke(query, 50) }
-        val photos = if (plan.match == "all") intersect(executions.map { it.second }) else union(executions)
-        return AgentSearchResult(
-            plan = plan,
-            invocations = executions.map { SearchSkillInvocation(it.first, it.second.size) },
-            photos = photos,
-        )
-    }
+    fun run(request: String): AgentSearchResult = execute(plan(request, planner), searchSkill)
 
-    private fun validatePlan(candidate: AgentSearchPlan): AgentSearchPlan {
-        val queries = candidate.queries.map(String::trim)
-            .filter(String::isNotEmpty)
-            .distinctBy { it.lowercase(Locale.ROOT) }
-        require(queries.size in 1..4) { "Agent 必须规划 1 到 4 个搜索词" }
-        require(queries.all { it.length <= 80 }) { "单个搜索词最多 80 个字符" }
-        require(candidate.match == "all" || candidate.match == "any") { "Agent match 必须是 all 或 any" }
-        return candidate.copy(
-            summary = candidate.summary.trim().take(200).ifEmpty { "已规划本地搜索" },
-            queries = queries,
-        )
-    }
+    companion object {
+        internal fun plan(request: String, planner: AgentPlanner): AgentSearchPlan {
+            val normalized = request.trim()
+            require(normalized.isNotEmpty()) { "Agent 请求不能为空" }
+            require(normalized.length <= 500) { "Agent 请求最多 500 个字符" }
+            return validatePlan(planner.plan(normalized))
+        }
 
-    private fun intersect(groups: List<List<PhotoCard>>): List<PhotoCard> {
-        if (groups.isEmpty()) return emptyList()
-        val requiredIds = groups.drop(1)
-            .map { group -> group.mapTo(mutableSetOf(), PhotoCard::photoId) }
-        return groups.first().filter { photo -> requiredIds.all { photo.photoId in it } }
-            .distinctBy(PhotoCard::photoId)
-    }
+        /** Catalog refresh reuses the accepted plan without contacting the API again. */
+        internal fun execute(plan: AgentSearchPlan, searchSkill: PhotoSearchSkill): AgentSearchResult {
+            val executions = plan.queries.map { query -> query to searchSkill.invoke(query, 50) }
+            val photos = if (plan.match == "all") intersect(executions.map { it.second }) else union(executions)
+            return AgentSearchResult(plan, executions.map { SearchSkillInvocation(it.first, it.second.size) }, photos)
+        }
 
-    private fun union(executions: List<Pair<String, List<PhotoCard>>>): List<PhotoCard> =
-        executions.flatMap { it.second }.distinctBy(PhotoCard::photoId)
+        private fun validatePlan(candidate: AgentSearchPlan): AgentSearchPlan {
+            val queries = candidate.queries.map(String::trim)
+                .filter(String::isNotEmpty)
+                .distinctBy { it.lowercase(Locale.ROOT) }
+            require(queries.size in 1..4) { "Agent 必须规划 1 到 4 个搜索词" }
+            require(queries.all { it.length <= 80 }) { "单个搜索词最多 80 个字符" }
+            require(candidate.match == "all" || candidate.match == "any") { "Agent match 必须是 all 或 any" }
+            return candidate.copy(
+                summary = candidate.summary.trim().take(200).ifEmpty { "已规划本地搜索" },
+                queries = queries,
+            )
+        }
+
+        private fun intersect(groups: List<List<PhotoCard>>): List<PhotoCard> {
+            if (groups.isEmpty()) return emptyList()
+            val requiredIds = groups.drop(1)
+                .map { group -> group.mapTo(mutableSetOf(), PhotoCard::photoId) }
+            return groups.first().filter { photo -> requiredIds.all { photo.photoId in it } }
+                .distinctBy(PhotoCard::photoId)
+        }
+
+        private fun union(executions: List<Pair<String, List<PhotoCard>>>): List<PhotoCard> =
+            executions.flatMap { it.second }.distinctBy(PhotoCard::photoId)
+    }
 }
 
 class ApiSearchPlanner(
     candidateConfig: InferenceConfig,
-) : AgentPlanner {
+) : AgentPlanner, java.io.Closeable {
     private val api = ExternalApiClient(candidateConfig, readTimeoutMillis = 90_000)
+
+    override fun close() = api.close()
 
     override fun plan(request: String): AgentSearchPlan {
         val prompt = """你是一个最小化的私人相册搜索 Agent。你只有一个只读工具 search_photos，能按一个短关键词搜索中文描述、标签、天色、天空、物体与数量、人物外观、动作、场景、天气、可见文字。

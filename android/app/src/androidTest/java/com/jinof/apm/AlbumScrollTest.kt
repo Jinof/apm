@@ -187,7 +187,7 @@ class AlbumScrollTest {
             scope = rememberCoroutineScope()
             MaterialTheme {
                 Box(Modifier.size(width = 300.dp, height = 320.dp)) {
-                    GalleryScreen(GalleryUiState(galleryPhotos = photos()), {}, {}, {}, {}, range(), {}, { _, _ -> },
+                    GalleryScreen(GalleryUiState(galleryPhotos = photos()), AlbumSearchState(), {}, {}, {}, {}, {}, range(), {}, { _, _ -> },
                         gridState = grid, thumbnailLoader = loader)
                 }
             }

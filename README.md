@@ -108,3 +108,9 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 - [x] 设置并入 Agent。点 Agent 标题行右侧的「设置」打开 API 设置，返回后回到 Agent 首页。
 
 实现和验证见 [0.8.0 验收记录](docs/roadmap-0.8.0-validation.md)。
+
+## Roadmap 0.9.0 UI 优化
+
+- [x] 相册统一提供关键词和 Agent 搜索。「搜索照片」标题右侧是「Agent 搜索」开关。两种模式共用输入框和结果列表，打开后使用当前 API 规划搜索。Agent 页保留照片标注、任务进度和设置。
+
+实现和验证见 [0.9.0 验收记录](docs/roadmap-0.9.0-validation.md)。

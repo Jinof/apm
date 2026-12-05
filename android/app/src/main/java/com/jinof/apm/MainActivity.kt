@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -68,10 +70,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,11 +96,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import java.time.Instant
@@ -121,7 +128,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var database: ApmDatabase
     private lateinit var settingsStore: SettingsStore
     private lateinit var scanner: MediaStoreScanner
-    private lateinit var agentController: AgentSearchController
+    private lateinit var albumSearch: AlbumSearchViewModel
     private lateinit var selectionSession: AnnotationSelectionSession
     private val executor = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
@@ -177,7 +184,8 @@ class MainActivity : ComponentActivity() {
         selectionSession = ViewModelProvider(this)[AnnotationSelectionSession::class.java]
         settingsStore = SettingsStore(applicationContext)
         scanner = MediaStoreScanner(applicationContext, database)
-        agentController = AgentSearchController(this)
+        albumSearch = ViewModelProvider(this)[AlbumSearchViewModel::class.java]
+        handleAlbumSearchIntent(intent)
         startup = AppStartup(this) {
             ApmTheme {
                 AppDockPager(
@@ -188,21 +196,11 @@ class MainActivity : ComponentActivity() {
                     when (destination) {
                         DockDestination.ALBUM -> GalleryScreen(
                             state = uiState,
-                            onQueryChange = { query ->
-                                val activeSearchQuery = uiState.activeSearchQuery
-                                    ?.takeIf { it == query.trim() }
-                                uiState = uiState.copy(
-                                    query = query,
-                                    searchError = null,
-                                    activeSearchQuery = activeSearchQuery,
-                                    results = if (activeSearchQuery == null) emptyList() else uiState.results,
-                                )
-                            },
+                            searchState = albumSearch.state,
+                            onSearchOpenChange = albumSearch::setOpen,
+                            onAgentModeChange = albumSearch::setAgentEnabled,
+                            onQueryChange = albumSearch::changeQuery,
                             onSearch = ::submitSearch,
-                            onSuggestion = { suggestion ->
-                                uiState = uiState.copy(query = suggestion)
-                                submitSearch()
-                            },
                             onHeatmap = { navigate(DockDestination.HEATMAP) },
                             selectedRange = selectedPhotoRange,
                             onClearRange = { selectedPhotoRange = null },
@@ -227,15 +225,11 @@ class MainActivity : ComponentActivity() {
                                         onBackToAgent = { agentSettingsOpen = false },
                                     )
                                 } else {
-                                    AgentSearchScreen(
-                                        state = agentController.state,
+                                    AgentScreen(
                                         gallery = uiState,
                                         onSelectPhotos = ::selectPhotosForAnnotation,
                                         onAnnotateSelected = { startAnnotation(AnnotationScope.SELECTED) },
                                         onAnnotateAll = ::onAnnotateAllRequested,
-                                        onRequestChange = agentController::changeRequest,
-                                        onRun = agentController::runAgent,
-                                        onPhoto = { photo -> openPhoto(photo.photoId, photo.uri) },
                                         onSettings = ::openAgentSettings,
                                     )
                                 }
@@ -261,8 +255,10 @@ class MainActivity : ComponentActivity() {
                 if (query.isEmpty() || !uiState.search.enabled) {
                     updateStatus("USB 验收搜索不可用：查询为空或尚无标注。")
                 } else {
-                    uiState = uiState.copy(query = query)
-                    runSearch(query, acceptanceLog = true)
+                    albumSearch.setAgentEnabled(false)
+                    albumSearch.submit(query, available = !uiState.busy) { count ->
+                        Log.i("APM.Acceptance", "search query=$query results=$count")
+                    }
                 }
             }
         }
@@ -281,6 +277,16 @@ class MainActivity : ComponentActivity() {
         selectedPhotoRange = intent.photoHeatmapSelection()
         requestedDockDestination = intent.dockDestination()
         if (requestedDockDestination == DockDestination.AGENT) agentSettingsOpen = intent.showsAgentSettings()
+        handleAlbumSearchIntent(intent)
+    }
+
+    private fun handleAlbumSearchIntent(intent: Intent) {
+        if (intent.action == ACTION_OPEN_AGENT_SEARCH) {
+            intent.action = null
+            requestedDockDestination = DockDestination.ALBUM
+            albumSearch.setAgentEnabled(true)
+            albumSearch.setOpen(true)
+        }
     }
 
     override fun onResume() {
@@ -293,7 +299,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         unregisterReceiver(calendarReceiver)
         if (!isChangingConfigurations) selectionSession.closeSession()
-        agentController.close()
         synchronized(annotationLifetime) {
             annotationDisposed = true
             executor.shutdownNow()
@@ -486,11 +491,7 @@ class MainActivity : ComponentActivity() {
                                     } ?: card
                                 }
                                 runOnUiThread {
-                                    if (!isDestroyed && !isFinishing) uiState = uiState.copy(results = uiState.results.map { card ->
-                                        byId[card.photoId]?.let { annotation -> card.copy(annotation = annotation, caption = annotation.caption,
-                                            modelName = config.modelName, promptVersion = promptVersion, annotatedAt = annotatedAt)
-                                        } ?: card
-                                    })
+                                    if (!isDestroyed && !isFinishing) albumSearch.catalogChanged(available = true)
                                 }
                                 task = task.log("标注成功 · ${group.size} 张", SystemClock.elapsedRealtime())
                                     .finishBatch(batchId, true, SystemClock.elapsedRealtime())
@@ -522,38 +523,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun submitSearch() {
-        val query = uiState.query.trim()
-        if (!uiState.search.enabled || query.isEmpty()) return
-        runSearch(query)
-    }
-
-    private fun runSearch(query: String, acceptanceLog: Boolean = false) {
-        if (!beginWork()) return
-        uiState = uiState.copy(searchError = null)
-        executor.execute {
-            try {
-                val cards = database.search(query)
-                if (acceptanceLog) {
-                    Log.i("APM.Acceptance", "search query=$query results=${cards.size}")
-                }
-                runOnUiThread {
-                    busy.set(false)
-                    if (!isDestroyed && !isFinishing) {
-                        uiState = uiState.copy(
-                            activeSearchQuery = query,
-                            results = cards,
-                            busy = false,
-                        )
-                    }
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    busy.set(false)
-                    uiState = uiState.copy(busy = false, searchError = "搜索失败：${error.message}")
-                }
-            }
-        }
+    private fun submitSearch(query: String) {
+        albumSearch.submit(query, available = uiState.search.enabled && !uiState.busy)
     }
 
     private fun refreshLibraryState(checkAccess: Boolean = true) {
@@ -592,26 +563,20 @@ class MainActivity : ComponentActivity() {
         val prepared = database.preparedHeatmap(zone)
         val availability = SearchAvailability.fromGallery(photos)
         val selected = database.annotationSelectionCount()
-        val query = uiState.activeSearchQuery?.takeIf { availability.enabled }
-        val cards = query?.let(database::search).orEmpty()
         runOnUiThread {
             if (isDestroyed || isFinishing) return@runOnUiThread
             if (completionMessage != null) busy.set(false)
             heatmap = prepared
             selectedPhotoRange = selectedPhotoRange?.let(prepared::refresh)
-            val current = uiState
-            val activeQuery = current.activeSearchQuery?.takeIf { availability.enabled }
-            uiState = current.copy(
-                query = if (availability.enabled) current.query else "",
-                activeSearchQuery = activeQuery,
-                results = if (activeQuery == query) cards else current.results,
+            albumSearch.catalogChanged(availability.enabled)
+            uiState = uiState.copy(
                 galleryPhotos = photos,
                 captureZone = zone,
                 captureSpan = span,
                 search = availability,
                 selectedCount = selected,
                 busy = busy.get(),
-                status = completionMessage ?: current.status,
+                status = completionMessage ?: uiState.status,
                 catalogError = null,
             )
             startup.onCatalogReady()
@@ -650,9 +615,11 @@ private const val ANNOTATION_LOG_TAG = "APM.Annotation"
 @Composable
 internal fun GalleryScreen(
     state: GalleryUiState,
+    searchState: AlbumSearchState,
+    onSearchOpenChange: (Boolean) -> Unit,
+    onAgentModeChange: (Boolean) -> Unit,
     onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onSuggestion: (String) -> Unit,
+    onSearch: (String) -> Unit,
     onHeatmap: () -> Unit,
     selectedRange: PhotoHeatmapSelection?,
     onClearRange: () -> Unit,
@@ -660,7 +627,6 @@ internal fun GalleryScreen(
     gridState: LazyGridState = rememberLazyGridState(),
     thumbnailLoader: PhotoThumbnailLoader = rememberPhotoThumbnailLoader(),
 ) {
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var headerHeight by rememberSaveable { mutableIntStateOf(0) }
     val gap = 2.dp
     val zone = state.captureZone
@@ -696,7 +662,7 @@ internal fun GalleryScreen(
             }
         }
     }
-    PhotoWallScrubber(gridState, photos.size, headerHeight, gap, onSearch = { searchOpen = true }, modifier = wallGestures) { isScrubbing ->
+    PhotoWallScrubber(gridState, photos.size, headerHeight, gap, onSearch = { onSearchOpenChange(true) }, modifier = wallGestures) { isScrubbing ->
         val requestSize = with(LocalDensity.current) {
             ((maxWidth - gap * (ALBUM_COLUMNS - 1)) / ALBUM_COLUMNS).roundToPx().coerceAtLeast(1)
         }
@@ -755,9 +721,9 @@ internal fun GalleryScreen(
             }
         }
     }
-    if (searchOpen) {
+    if (searchState.open) {
         ModalBottomSheet(
-            onDismissRequest = { searchOpen = false },
+            onDismissRequest = { onSearchOpenChange(false) },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             val focus = LocalFocusManager.current
@@ -767,21 +733,26 @@ internal fun GalleryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("搜索照片", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        IconButton(onClick = { searchOpen = false }, modifier = Modifier.testTag("close_album_search")) {
-                            Icon(Icons.Outlined.Close, contentDescription = "关闭搜索")
+                    AlbumSearchHeader(searchState.agentEnabled, onAgentModeChange) { onSearchOpenChange(false) }
+                    SearchPanel(state, searchState, onQueryChange, onSearch)
+                }
+                if (state.busy || searchState.searching) item {
+                    if (searchState.searching && searchState.agentEnabled) Text("Agent 搜索中…")
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                searchState.result?.let { result ->
+                    if (result is AgentSearchResult) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(result.plan.summary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("album_agent_plan"))
+                            Text(result.invocations.joinToString(" · ") { "${it.query} ${it.resultCount} 张" },
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    SearchPanel(state, onQueryChange, onSearch, onSuggestion)
-                }
-                if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                if (state.activeSearchQuery != null) {
-                    item { SectionTitle("搜索结果", "${state.results.size} 张") }
-                    if (state.results.isEmpty()) item {
-                        Text("没有找到匹配照片，试试其他关键词。")
+                    item { SectionTitle("搜索结果", "${result.photos.size} 张") }
+                    if (result.photos.isEmpty()) item {
+                        Text(if (searchState.agentEnabled) "没有找到匹配照片，试试调整描述。" else "没有找到匹配照片，试试其他关键词。")
                     }
-                    items(state.results, key = { it.photoId }) { photo ->
+                    items(result.photos, key = { it.photoId }) { photo ->
                         PhotoResultCard(
                             photo = photo,
                             annotating = state.annotationTask?.activePhotoIds?.contains(photo.photoId) == true,
@@ -792,7 +763,9 @@ internal fun GalleryScreen(
                         }
                     }
                 }
-                state.searchError?.let { message -> item { Text(message) } }
+                searchState.error?.let { message -> item {
+                    Text(message, Modifier.testTag("album_search_error"), color = MaterialTheme.colorScheme.error)
+                } }
             }
         }
     }
@@ -826,32 +799,64 @@ private fun FloatingPhotoDate(
 }
 
 @Composable
+private fun AlbumSearchHeader(agentEnabled: Boolean, onAgentModeChange: (Boolean) -> Unit, onClose: () -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("搜索照片", modifier = Modifier.weight(1f).testTag("album_search_title"),
+                style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.testTag("album_agent_search_switch")
+                    .toggleable(value = agentEnabled, role = Role.Switch, onValueChange = onAgentModeChange)
+                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Agent 搜索", style = MaterialTheme.typography.labelLarge)
+                Switch(checked = agentEnabled, onCheckedChange = null)
+            }
+            IconButton(onClick = onClose, modifier = Modifier.testTag("close_album_search")) {
+                Icon(Icons.Outlined.Close, contentDescription = "关闭搜索")
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchPanel(
     state: GalleryUiState,
+    search: AlbumSearchState,
     onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onSuggestion: (String) -> Unit,
+    onSearch: (String) -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    var tagsOpen by rememberSaveable { mutableStateOf(false) }
+    var tagsOpen by rememberSaveable(search.agentEnabled) { mutableStateOf(false) }
+    val hint = when {
+        !state.search.enabled -> "当前没有可搜索标注，也不会显示示例或预设词。"
+        search.agentEnabled -> "提交后使用当前 API 规划搜索"
+        else -> null
+    }
     val submit = {
         focus.clearFocus()
-        onSearch()
+        onSearch(search.query)
     }
     Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
-            value = state.query,
+            value = search.query,
             onValueChange = onQueryChange,
             enabled = state.search.enabled && !state.busy,
             modifier = Modifier.fillMaxWidth().testTag("search_input"),
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             placeholder = {
-                Text(if (state.search.enabled) "搜索描述、物体、动作或场景" else "完成一次标注后即可搜索")
+                Text(when {
+                    !state.search.enabled -> "完成一次标注后即可搜索"
+                    search.agentEnabled -> "用自然语言描述要找的照片"
+                    else -> "搜索描述、物体、动作或场景"
+                })
             },
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
+                    if (!search.agentEnabled) TextButton(
                         onClick = {
                             focus.clearFocus()
                             tagsOpen = true
@@ -861,7 +866,7 @@ private fun SearchPanel(
                     ) { Text("全部标签") }
                     IconButton(
                         onClick = submit,
-                        enabled = state.search.enabled && state.query.isNotBlank() && !state.busy,
+                        enabled = state.search.enabled && search.query.isNotBlank() && !state.busy && !search.searching,
                     ) {
                         Icon(Icons.Outlined.Search, contentDescription = "提交搜索")
                     }
@@ -869,20 +874,16 @@ private fun SearchPanel(
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
-            supportingText = if (!state.search.enabled) {
-                { Text("当前没有可搜索标注，也不会显示示例或预设词。") }
-            } else {
-                null
-            },
+            supportingText = hint?.let { { Text(it) } },
         )
-        if (state.search.suggestions.isNotEmpty()) {
+        if (!search.agentEnabled && state.search.suggestions.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.search.suggestions) { suggestion ->
                     AssistChip(
                         onClick = {
                             focus.clearFocus()
-                            onSuggestion(suggestion)
+                            onSearch(suggestion)
                         },
                         enabled = !state.busy,
                         label = { Text(suggestion) },
@@ -904,7 +905,7 @@ private fun SearchPanel(
             canSearch = state.search.enabled && !state.busy,
             onTag = { tag ->
                 tagsOpen = false
-                onSuggestion(tag)
+                onSearch(tag)
             },
             onDismiss = { tagsOpen = false },
         )

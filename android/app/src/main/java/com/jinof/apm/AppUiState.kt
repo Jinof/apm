@@ -110,10 +110,6 @@ object SuggestionBuilder {
 }
 
 data class GalleryUiState(
-    val query: String = "",
-    val activeSearchQuery: String? = null,
-    val searchError: String? = null,
-    val results: List<PhotoCard> = emptyList(),
     val galleryPhotos: List<GalleryPhotoCard> = emptyList(),
     val search: SearchAvailability = SearchAvailability.derive(0, emptyList()),
     val catalogError: String? = null,

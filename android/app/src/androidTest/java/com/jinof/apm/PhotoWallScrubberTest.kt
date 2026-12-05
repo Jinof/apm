@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -120,7 +121,9 @@ class PhotoWallScrubberTest {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {
                 MaterialTheme {
                     Box(Modifier.fillMaxSize().testTag("album_window").padding(bottom = 80.dp)) {
-                        GalleryScreen(GalleryUiState(galleryPhotos = photos()), {}, {}, {}, {}, range(), {},
+                        var search by remember { mutableStateOf(AlbumSearchState()) }
+                        GalleryScreen(GalleryUiState(galleryPhotos = photos()), search, { search = search.copy(open = it) },
+                            {}, {}, {}, {}, range(), {},
                             { id, _ -> opened = id }, gridState = grid, thumbnailLoader = thumbnails)
                     }
                 }

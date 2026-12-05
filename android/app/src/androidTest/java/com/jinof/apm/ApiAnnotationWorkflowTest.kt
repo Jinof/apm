@@ -7,7 +7,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextContains
@@ -132,7 +134,12 @@ class ApiAnnotationWorkflowTest {
                     composeRule.onAllNodesWithTag("photo_viewer_back").fetchSemanticsNodes().isEmpty()
                 }
                 composeRule.onNodeWithTag("album_search").assertIsDisplayed()
-                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                // The sheet is already composed while the viewer's window is still animating out.
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                val downTime = SystemClock.uptimeMillis()
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    assertTrue(automation.injectInputEvent(KeyEvent(downTime, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_BACK, 0), true))
+                }
                 composeRule.waitUntil(5_000) {
                     composeRule.onAllNodesWithTag("album_search").fetchSemanticsNodes().isEmpty()
                 }
@@ -172,6 +179,158 @@ class ApiAnnotationWorkflowTest {
             } finally {
                 database.close()
                 settings.restore()
+            }
+        }
+    }
+
+    @Test fun albumSearchSwitchRoutesOneFieldToKeywordsOrTheActivePlanner() = withAlbumSearch { server, photos, scenario ->
+        val input = composeRule.onNodeWithTag("search_input")
+        val toggle = composeRule.onNodeWithTag("album_agent_search_switch")
+        val submit = composeRule.onNodeWithContentDescription("提交搜索")
+        val first = "search_result_${photos[0].photoId}"
+        val second = "search_result_${photos[1].photoId}"
+        val question = "周末去哪儿散步"
+        server.release.countDown()
+        toggle.assertIsOff()
+        input.performTextReplacement("木栈道")
+        input.performImeAction()
+        awaitSearchNode(first)
+        composeRule.onNodeWithTag(second).assertExists()
+        composeRule.onNodeWithTag("album_search").saveRoadmapScreenshot("album-keyword-search.png")
+        toggle.performClick().assertIsOn()
+        input.assertTextContains("木栈道")
+        composeRule.onNodeWithTag(first).assertDoesNotExist()
+        composeRule.onNodeWithTag("all_tags_button").assertDoesNotExist()
+        input.performTextReplacement(question)
+        scenario.recreate()
+        toggle.assertIsOn()
+        input.assertTextContains(question)
+        assertTrue(server.requests.isEmpty())
+
+        val store = SettingsStore(InstrumentationRegistry.getInstrumentation().targetContext)
+        val config = store.load()
+        store.save(config.copy(allowRemote = false))
+        submit.performClick()
+        awaitSearchNode("album_search_error").assertTextContains("请允许", substring = true)
+        assertTrue(server.requests.isEmpty())
+
+        store.save(config)
+        server.status = 401
+        submit.performClick()
+        awaitSearchNode("album_search_error").assertTextContains("API 鉴权失败", substring = true)
+        assertEquals(1, server.requests.size)
+        server.status = 200
+        input.performImeAction()
+        awaitSearchNode(first)
+        composeRule.onNodeWithTag(second).assertDoesNotExist()
+        composeRule.onNodeWithTag("album_agent_plan").assertTextEquals("同时查找木栈道与芦苇")
+        composeRule.onNodeWithTag("album_search_error").assertDoesNotExist()
+        composeRule.onNodeWithTag("album_search").saveRoadmapScreenshot("album-agent-search.png")
+        assertEquals(2, server.requests.size)
+        val request = server.requests.last()
+        assertEquals("/v1/chat/completions", request.path)
+        val body = JSONObject(request.body)
+        assertEquals(config.modelName, body.getString("model"))
+        val schema = body.getJSONObject("response_format").getJSONObject("json_schema")
+        assertEquals("photo_search_plan", schema.getString("name"))
+        assertTrue(schema.getBoolean("strict"))
+        val messages = body.getJSONArray("messages")
+        assertEquals(1, messages.length())
+        assertTrue((messages.getJSONObject(0).get("content") as String).endsWith(question))
+        for (privateValue in listOf(server.apiKey, photos[0].uri, "仅设备可见的标注", "image_url")) {
+            assertFalse(request.body.contains(privateValue))
+        }
+
+        composeRule.onNodeWithTag(first).performClick()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ApmDatabase(context).use { db ->
+            val annotation = db.search("木栈道").first { it.photoId == photos[1].photoId }.annotation
+            db.insertAnnotation(photos[1].photoId, annotation.copy(tags = annotation.tags + "芦苇"),
+                "本地标注", AnnotationContract.PROMPT_VERSION)
+        }
+        composeRule.onNodeWithTag("photo_viewer_back").performClick()
+        awaitSearchNode(second)
+        toggle.assertIsOn()
+        composeRule.onNodeWithTag("close_album_search").performClick()
+        composeRule.onNodeWithTag("open_album_search").performClick()
+        input.assertTextContains(question)
+        assertEquals(2, server.requests.size)
+        toggle.performClick().assertIsOff()
+        input.assertTextContains(question)
+        submit.performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithText("没有找到匹配照片，试试其他关键词。").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("album_agent_plan").assertDoesNotExist()
+        assertEquals(2, server.requests.size)
+        composeRule.onNodeWithTag("close_album_search").performClick()
+        openAgent()
+        composeRule.onNodeWithTag("agent_settings").assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+    }
+
+    @Test fun switchingBackDuringAgentRequestLetsKeywordResultsWin() = withAlbumSearch { server, photos, _ ->
+        val input = composeRule.onNodeWithTag("search_input")
+        val toggle = composeRule.onNodeWithTag("album_agent_search_switch")
+        toggle.performClick()
+        input.performTextReplacement("周末去哪儿散步")
+        input.performImeAction()
+        composeRule.waitUntil(5_000) { server.requests.size == 1 }
+        composeRule.onNodeWithText("Agent 搜索中…").assertIsDisplayed()
+        toggle.performClick()
+        input.performTextReplacement("木栈道")
+        input.performImeAction()
+        val keywordOnly = "search_result_${photos[1].photoId}"
+        awaitSearchNode(keywordOnly)
+        server.release.countDown()
+        assertTrue(server.responded.await(5, TimeUnit.SECONDS))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(keywordOnly).assertExists()
+        composeRule.onNodeWithTag("album_search_error").assertDoesNotExist()
+        composeRule.onNodeWithTag("album_agent_plan").assertDoesNotExist()
+        toggle.assertIsOff()
+        assertEquals(1, server.requests.size)
+    }
+
+    private fun awaitSearchNode(tag: String): SemanticsNodeInteraction {
+        composeRule.waitUntil(10_000) { composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        return composeRule.onNodeWithTag(tag)
+    }
+
+    private fun withAlbumSearch(block: (MockChatApi, List<ScannedPhoto>, ActivityScenario<MainActivity>) -> Unit) {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("apmApiWorkflowEmulator") == "true" &&
+            (Build.FINGERPRINT.startsWith("generic") || Build.HARDWARE in setOf("ranchu", "goldfish")))
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val saved = SavedApiSettings(context)
+        val photos = mutableListOf<ScannedPhoto>()
+        val plan = JSONObject().put("summary", "同时查找木栈道与芦苇")
+            .put("queries", JSONArray(listOf("木栈道", "芦苇"))).put("match", "all")
+        val facets = PhotoFacets("天亮", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        ApmDatabase(context).use { db ->
+            try {
+                for (color in listOf(Color.rgb(69, 124, 100), Color.rgb(171, 143, 89))) {
+                    photos += createPhoto(context, UUID.randomUUID().toString(), color)
+                }
+                db.upsertAccessiblePhotos(photos)
+                photos.forEachIndexed { index, photo ->
+                    val tags = if (index == 0) listOf("木栈道", "芦苇") else listOf("木栈道")
+                    db.insertAnnotation(photo.photoId, PhotoAnnotation("仅设备可见的标注", tags, "", facets),
+                        "本地标注", AnnotationContract.PROMPT_VERSION)
+                }
+                MockChatApi(plan).use { server ->
+                    SettingsStore(context).save(InferenceConfig(server.endpoint, "album-planner", true, server.apiKey))
+                    ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
+                        composeRule.onNodeWithTag("open_album_search").performClick()
+                        block(server, photos, scenario)
+                    }
+                }
+            } finally {
+                saved.restore()
+                photos.forEach { photo ->
+                    db.removeTestPhoto(photo.photoId, photo.uri)
+                    context.contentResolver.delete(android.net.Uri.parse(photo.uri), null, null)
+                }
             }
         }
     }
@@ -597,7 +756,7 @@ class ApiAnnotationWorkflowTest {
         }
     }
 
-    private class MockChatApi : Closeable {
+    private class MockChatApi(private val searchPlan: JSONObject? = null) : Closeable {
         data class Request(val path: String, val body: String)
         private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         private val failure = AtomicReference<Throwable?>()
@@ -606,6 +765,7 @@ class ApiAnnotationWorkflowTest {
         val apiKey = "mock-chat-api-test-key"
         val requests: MutableList<Request> = Collections.synchronizedList(mutableListOf())
         val release = CountDownLatch(1)
+        val responded = CountDownLatch(1)
         @Volatile var status = 200
         private val worker = thread(name = "apm-chat-api-workflow") {
             try {
@@ -635,10 +795,17 @@ class ApiAnnotationWorkflowTest {
                     val responseStatus = if (path == "/v1/chat/completions") status else 503
                     val body = if (responseStatus == 200) response() else JSONObject().put("error", JSONObject().put("code", "invalid_api_key")).toString()
                     val output = body.toByteArray(Charsets.UTF_8)
-                    socket.getOutputStream().apply {
-                        write("HTTP/1.1 $responseStatus Mock\r\nContent-Type: application/json\r\nContent-Length: ${output.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                        write(output)
-                        flush()
+                    try {
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 $responseStatus Mock\r\nContent-Type: application/json\r\nContent-Length: ${output.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            write(output)
+                            flush()
+                        }
+                    } catch (error: SocketException) {
+                        if (searchPlan != null) return@use // A mode switch can disconnect a pending plan.
+                        throw error
+                    } finally {
+                        responded.countDown()
                     }
                 }
             } catch (error: Throwable) {
@@ -646,7 +813,7 @@ class ApiAnnotationWorkflowTest {
             }
         }
         private fun response(): String {
-            val annotation = JSONObject()
+            val content = searchPlan ?: JSONObject()
                 .put("caption", "一个人站在室内")
                 .put("tags", JSONArray().put("人物"))
                 .put("visible_text", "")
@@ -655,7 +822,7 @@ class ApiAnnotationWorkflowTest {
                     .put("people", JSONArray().put(JSONObject().put("presentation", "不确定").put("count", 1)))
                     .put("actions", JSONArray()).put("scenes", JSONArray()).put("weather", JSONArray()))
             return JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop")
-                .put("message", JSONObject().put("role", "assistant").put("content", annotation.toString())))).toString()
+                .put("message", JSONObject().put("role", "assistant").put("content", content.toString())))).toString()
         }
         override fun close() {
             release.countDown()
