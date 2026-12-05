@@ -69,7 +69,8 @@ sealed interface PhotoHeatmapCell {
     val count: Int
     val level: Int
     val inRange: Boolean get() = true
-    fun contains(date: LocalDate): Boolean = date >= startDate && date <= endDate
+    fun asSelection(granularity: PhotoHeatmapGranularity) =
+        PhotoHeatmapSelection(granularity, startDate, endDate, count)
 }
 
 data class PhotoHeatmapDayCell(
@@ -80,7 +81,8 @@ data class PhotoHeatmapDayCell(
 ) : PhotoHeatmapCell {
     override val startDate get() = date
     override val endDate get() = date
-    val description = "${date.format(heatmapDayFormat)}，${count}张照片，热度${level}级"
+    val dateLabel = date.format(heatmapDayFormat)
+    val description = "$dateLabel，${count}张照片，热度${level}级"
 }
 
 data class PhotoHeatmapPeriodCell(
@@ -92,6 +94,7 @@ data class PhotoHeatmapPeriodCell(
 
 data class PhotoHeatmapMonthLabel(
     val month: YearMonth,
+    val label: String,
     val startWeekIndex: Int,
     val spanWeeks: Int,
 )
@@ -123,17 +126,25 @@ data class PhotoHeatmapYear(
         PhotoHeatmapGranularity.MONTH -> monthCells
     }
 
-    fun selection(granularity: PhotoHeatmapGranularity, start: LocalDate): PhotoHeatmapSelection? {
-        if (granularity == PhotoHeatmapGranularity.DAY) {
-            val cell = dayCells.getOrNull((start.toEpochDay() - gridStart.toEpochDay()).toInt())
-            return cell?.takeIf { it.date == start && it.count > 0 }?.let {
-                PhotoHeatmapSelection(granularity, start, start, it.count)
+    /** The slot always represents the same date; only its source of counts changes. */
+    internal fun periodAt(slot: Int, granularity: PhotoHeatmapGranularity): PhotoHeatmapCell? {
+        val day = dayCells.getOrNull(slot) ?: return null
+        if (!day.inRange) return null
+        return when (granularity) {
+            PhotoHeatmapGranularity.DAY -> day
+            PhotoHeatmapGranularity.WEEK -> weekCells[slot / HEATMAP_COLUMNS]
+            PhotoHeatmapGranularity.MONTH -> {
+                val first = window.start
+                val monthIndex = (day.date.year - first.year) * 12 + day.date.monthValue - first.monthValue
+                monthCells[monthIndex]
             }
         }
-        val periods = if (granularity == PhotoHeatmapGranularity.WEEK) weekCells else monthCells
-        return periods.firstOrNull { it.startDate == start && it.count > 0 }?.let {
-            PhotoHeatmapSelection(granularity, start, it.endDate, it.count)
-        }
+    }
+
+    fun selection(granularity: PhotoHeatmapGranularity, date: LocalDate): PhotoHeatmapSelection? {
+        if (date !in window) return null
+        val slot = (date.toEpochDay() - gridStart.toEpochDay()).toInt()
+        return periodAt(slot, granularity)?.takeIf { it.count > 0 }?.asSelection(granularity)
     }
 
     fun maxCount(granularity: PhotoHeatmapGranularity): Int = when (granularity) {
@@ -245,6 +256,7 @@ object PhotoWallOrganizer {
             val nextStart = monthStartWeeks.getOrNull(index + 1)?.second ?: weekCells.size
             PhotoHeatmapMonthLabel(
                 month = month,
+                label = if (months.size > 12 && month.month == firstMonth.month) month.toString() else "${month.monthValue}月",
                 startWeekIndex = startWeekIndex,
                 spanWeeks = nextStart - startWeekIndex,
             )

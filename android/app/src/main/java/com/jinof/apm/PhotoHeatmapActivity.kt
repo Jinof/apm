@@ -12,7 +12,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -395,11 +394,15 @@ private fun AnnualPhotoCountHeatmap(
             Text(
                 "共 ${heatmap.totalCount} 张",
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "${heatmapUnitLabel(granularity)}最多 ${heatmap.maxCount(granularity)} 张",
                 style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -414,20 +417,15 @@ private fun AnnualPhotoCountHeatmap(
                 selection = (if (dark) Color(0xFF58A6FF) else Color(0xFF0969DA)).toArgb(),
             )
         }
-        BoxWithConstraints(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
-            val rows = (heatmap.cells(granularity).size + HEATMAP_COLUMNS - 1) / HEATMAP_COLUMNS
-            val height = if (granularity == PhotoHeatmapGranularity.DAY) maxHeight
-                else minOf(maxHeight, maxWidth * rows / HEATMAP_COLUMNS)
-            HeatmapMatrix(
-                modifier = Modifier.fillMaxWidth().height(height).testTag("heatmap_matrix"),
-                model = heatmap,
-                mode = granularity,
-                selectedDate = selectedRange?.startDate,
-                today = today,
-                palette = palette,
-                onSelect = onSelectRange,
-            )
-        }
+        HeatmapMatrix(
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("heatmap_matrix"),
+            model = heatmap,
+            mode = granularity,
+            selectedDate = selectedRange?.startDate,
+            today = today,
+            palette = palette,
+            onSelect = onSelectRange,
+        )
         GitHubHeatmapGuide()
     }
 }
@@ -479,12 +477,15 @@ private fun heatmapUnitLabel(granularity: PhotoHeatmapGranularity): String = whe
     PhotoHeatmapGranularity.MONTH -> "单月"
 }
 
+private val heatmapMonthFormat = DateTimeFormatter.ofPattern("yyyy年M月", Locale.CHINA)
+private val heatmapMonthDayFormat = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
+
 internal fun heatmapSelectionLabel(selection: PhotoHeatmapSelection): String = when (selection.granularity) {
     PhotoHeatmapGranularity.DAY ->
         selection.startDate.format(heatmapDayFormat)
     PhotoHeatmapGranularity.WEEK -> heatmapRangeLabel(selection.startDate, selection.endDate)
     PhotoHeatmapGranularity.MONTH -> if (selection.startDate.dayOfMonth == 1 && selection.endDate.dayOfMonth == selection.endDate.lengthOfMonth()) {
-        selection.startDate.format(DateTimeFormatter.ofPattern("yyyy年M月", Locale.CHINA))
+        selection.startDate.format(heatmapMonthFormat)
     } else heatmapRangeLabel(selection.startDate, selection.endDate)
 }
 
@@ -493,7 +494,7 @@ private fun heatmapRangeLabel(startDate: LocalDate, endDate: LocalDate): String 
     startDate.year == endDate.year && startDate.month == endDate.month ->
         "${startDate.format(heatmapDayFormat)}–${endDate.dayOfMonth}日"
     startDate.year == endDate.year ->
-        "${startDate.format(heatmapDayFormat)}–${endDate.format(DateTimeFormatter.ofPattern("M月d日", Locale.CHINA))}"
+        "${startDate.format(heatmapDayFormat)}–${endDate.format(heatmapMonthDayFormat)}"
     else ->
         "${startDate.format(heatmapDayFormat)}–${endDate.format(heatmapDayFormat)}"
 }

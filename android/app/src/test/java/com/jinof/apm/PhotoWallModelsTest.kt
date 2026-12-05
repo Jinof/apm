@@ -229,6 +229,38 @@ class PhotoWallModelsTest {
         assertEquals(LocalDate.of(2028, 2, 29), heatmapWindow(LocalDate.of(2029, 2, 28)).start)
     }
 
+    @Test
+    fun dateSlotsShareTheirClippedWeekOrMonthIncludingDaysWithoutPhotos() {
+        val last = LocalDate.of(2026, 12, 2)
+        val first = LocalDate.of(2025, 12, 3)
+        val counts = mapOf(first.minusDays(1) to 100, first to 2, LocalDate.of(2025, 12, 31) to 2,
+            LocalDate.of(2026, 1, 1) to 3, last to 7, last.plusDays(1) to 200)
+        val model = PhotoWallOrganizer.heatmap(heatmapWindow(last), counts)
+        assertEquals("2025-12", model.monthLabels.first().label)
+        assertEquals("2026-12", model.monthLabels.last().label)
+        val week = PhotoHeatmapGranularity.WEEK
+        val month = PhotoHeatmapGranularity.MONTH
+        val sunday = LocalDate.of(2025, 12, 28)
+        val weekRange = PhotoHeatmapSelection(week, sunday, sunday.plusDays(6), 5)
+        for (offset in 0L..6L) {
+            val date = sunday.plusDays(offset)
+            val slot = (date.toEpochDay() - model.gridStart.toEpochDay()).toInt()
+            assertEquals(3, model.periodAt(slot, week)?.level)
+            assertEquals(weekRange, model.selection(week, date))
+        }
+        assertNull(model.selection(PhotoHeatmapGranularity.DAY, sunday))
+        assertEquals(PhotoHeatmapSelection(month, first, LocalDate.of(2025, 12, 31), 4),
+            model.selection(month, first.plusDays(1)))
+        assertEquals(PhotoHeatmapSelection(month, last.minusDays(1), last, 7),
+            model.selection(month, last.minusDays(1)))
+        assertNull(model.selection(month, LocalDate.of(2026, 2, 1)))
+        for (mode in PhotoHeatmapGranularity.entries) {
+            assertNull(model.periodAt(0, mode))
+            assertNull(model.periodAt(model.dayCells.lastIndex, mode))
+        }
+        assertEquals(14, model.totalCount)
+    }
+
     private fun captured(year: Int, month: Int, day: Int, hour: Int): Long =
         ZonedDateTime.of(year, month, day, hour, 0, 0, 0, zoneId).toInstant().toEpochMilli()
 
