@@ -20,4 +20,6 @@ Android APM 0.8.0（构建 24），2026-12-05。
 
 Promise 校验、59 项 Android JVM 测试、66 项 Android 15 模拟器仪器测试、两次选择会话跨进程探针和 23 项 Python 测试通过。Android lint 为 0 个错误、7 条警告。主 APK 和测试 APK 均通过 API-only 检查。
 
-交付文件为 `android/APM-0.0.2-debug.apk`，与隔离验收包 `/private/tmp/apm-080-ui-2YrJlBAr/build-3/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `384b03b1b0324d8f397931e46b9e40869f4b7ecdcb917ed053b41bab06c005a8`。交付检查时，ADB 未检测到真机，构建 24 的真机更新待连接。
+交付文件为 `android/APM-0.0.2-debug.apk`，与隔离验收包 `/private/tmp/apm-080-ui-2YrJlBAr/build-3/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `384b03b1b0324d8f397931e46b9e40869f4b7ecdcb917ed053b41bab06c005a8`。
+
+2026-12-05，真机 `23127PN0CC` 通过 `adb install -r` 从 0.7.0（构建 23）更新到 0.8.0（构建 24）。手机上已安装 APK 的 SHA-256 与交付包一致。更新前后首次安装时间相同，私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。
