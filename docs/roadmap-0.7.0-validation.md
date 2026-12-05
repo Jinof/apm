@@ -133,4 +133,6 @@ Promise 格式、lint 和结构检查通过。56 项 Android JVM 测试、23 项
 
 2026-12-05，真机 `23127PN0CC` 从构建 21 保留数据更新到 0.7.0（22）。真机已安装 APK、仓库交付包与隔离构建 `/private/tmp/apm-070-full-grid-bV35RWYP/build-2/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `3af0f8d08690a95351732d8f64b188b364531adb0e578dfb15970c3fccd13a26`。更新前后首次安装时间、私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。
 
-共享日期网格的交付 APK 为 0.7.0（23）。仓库交付包与通过上述测试的隔离 APK `/private/tmp/apm-070-shared-grid-6Chsb1xi/build-4/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `0abc6386e6cfa7513109e6223383267ac127fc074f79fac2d436a2074a46b9ee`。交付检查时真机已断开 ADB，构建 23 的真机更新待连接。
+共享日期网格的交付 APK 为 0.7.0（23）。仓库交付包与通过上述测试的隔离 APK `/private/tmp/apm-070-shared-grid-6Chsb1xi/build-4/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `0abc6386e6cfa7513109e6223383267ac127fc074f79fac2d436a2074a46b9ee`。
+
+2026-12-05，真机 `23127PN0CC` 通过 `adb install -r` 从构建 22 更新到构建 23。手机上已安装 APK 的 SHA-256 与交付包一致。更新前后首次安装时间相同，私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。
