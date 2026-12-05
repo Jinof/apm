@@ -29,4 +29,4 @@ Promise 格式、lint 和结构检查通过。59 项 Android JVM 测试、69 项
 
 交付包为 `android/APM-0.0.2-debug.apk`。它与隔离验收包 `/private/tmp/apm-090-search-tC290yZT/build-4/outputs/apk/debug/app-debug.apk` 的 SHA-256 均为 `1a5dced1420563670e96b692d169c62c215a27dfd13df8038fab3f442dc40caf`。
 
-验收时 ADB 仅识别到模拟器，真机 23127PN0CC 的保留数据升级待设备连接。
+2026-12-05，真机 `23127PN0CC` 通过 `adb install -r` 从 0.8.0（构建 24）升级到 0.9.0（构建 25）。从手机回读的已安装 APK 与上述交付包 SHA-256 一致。升级前后首次安装时间相同，私有数据库和 WAL 的文件标识、大小及 SHA-256 均一致。
