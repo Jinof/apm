@@ -65,7 +65,7 @@ class ApiAnnotationWorkflowTest {
             photo = createPhoto(context, id)
             database.upsertAccessiblePhotos(listOf(photo))
             MockChatApi().use { server ->
-                val config = InferenceConfig(server.endpoint, model, true, server.apiKey)
+                val config = InferenceConfig(server.endpoint, model, true, server.apiKey, protocol = ApiProtocol.CHAT)
                 SettingsStore(context).save(config)
                 scenario = ActivityScenario.launch(
                     Intent(context, MainActivity::class.java)
@@ -318,7 +318,7 @@ class ApiAnnotationWorkflowTest {
                         "本地标注", AnnotationContract.PROMPT_VERSION)
                 }
                 MockChatApi(plan).use { server ->
-                    SettingsStore(context).save(InferenceConfig(server.endpoint, "album-planner", true, server.apiKey))
+                    SettingsStore(context).save(InferenceConfig(server.endpoint, "album-planner", true, server.apiKey, protocol = ApiProtocol.CHAT))
                     ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)).use { scenario ->
                         composeRule.onNodeWithTag("open_album_search").performClick()
@@ -358,7 +358,7 @@ class ApiAnnotationWorkflowTest {
             ParallelChatApi().use { api ->
                 val limit = if (cancel) 2 else 8
                 val model = "parallel-${UUID.randomUUID()}"
-                val config = InferenceConfig(api.endpoint, model, true, concurrency = limit)
+                val config = InferenceConfig(api.endpoint, model, true, concurrency = limit, protocol = ApiProtocol.CHAT)
                 SettingsStore(context).save(config)
                 scenario = ActivityScenario.launch(Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -518,7 +518,7 @@ class ApiAnnotationWorkflowTest {
             val originalBytes = photos.map { context.contentResolver.openInputStream(android.net.Uri.parse(it.uri))!!.use { input -> input.readBytes() } }
             CollageChatApi().use { api ->
                 api.rejectSecond = true
-                val config = InferenceConfig(api.endpoint, "collage-${UUID.randomUUID()}", true, concurrency = 2, mergeCount = 8)
+                val config = InferenceConfig(api.endpoint, "collage-${UUID.randomUUID()}", true, concurrency = 2, mergeCount = 8, protocol = ApiProtocol.CHAT)
                 SettingsStore(context).save(config)
                 scenario = ActivityScenario.launch(Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
@@ -586,7 +586,7 @@ class ApiAnnotationWorkflowTest {
         try {
             CollageChatApi().use { api ->
                 api.release.countDown();api.overflowFirst = true
-                ApiVlmClient(context.contentResolver, InferenceConfig(api.endpoint, "retry", true, mergeCount = 8)).use { client ->
+                ApiVlmClient(context.contentResolver, InferenceConfig(api.endpoint, "retry", true, mergeCount = 8, protocol = ApiProtocol.CHAT)).use { client ->
                     val uris = photos.map { android.net.Uri.parse(it.uri) }
                     assertEquals(listOf("合图照片 0", "合图照片 1"), client.annotateGroup(uris).map { it.caption })
                     assertEquals(listOf(1024, 768), api.requests.map { it.edge })

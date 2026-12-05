@@ -44,6 +44,12 @@ data class PhotoAnnotation(
     val recognizedSubjects: List<RecognizedSubject> = emptyList(),
 )
 
+enum class ApiProtocol(val id: String, val label: String) {
+    RESPONSES("openai-responses", "OpenAI Responses"),
+    MESSAGES("anthropic-messages", "Anthropic Messages"),
+    CHAT("openai-compatible", "Chat Completions"),
+}
+
 data class InferenceConfig(
     val endpoint: String = EndpointPolicy.DEFAULT_ENDPOINT,
     val modelName: String = "",
@@ -51,7 +57,12 @@ data class InferenceConfig(
     val apiKey: String = "",
     val concurrency: Int = 8,
     val mergeCount: Int = 1,
+    val protocol: ApiProtocol = ApiProtocol.RESPONSES,
 ) {
+    val versionedBase: String get() = endpoint.trim().trimEnd('/').let {
+        if (it.endsWith("/v1")) it else "$it/v1"
+    }
+
     override fun toString(): String = "InferenceConfig(redacted)"
 }
 

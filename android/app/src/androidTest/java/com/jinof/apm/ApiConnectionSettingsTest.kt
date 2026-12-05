@@ -118,7 +118,7 @@ class ApiConnectionSettingsTest {
         MockChatConnectionServer().use { home ->
             MockChatConnectionServer().use { away ->
                 val store = SettingsStore(context)
-                val homeConfig = InferenceConfig(home.endpoint, "home-model", true, "home-test-key", concurrency = 2)
+                val homeConfig = InferenceConfig(home.endpoint, "home-model", true, "home-test-key", concurrency = 2, protocol = ApiProtocol.CHAT)
                 store.save(homeConfig)
                 launchSettings().use { activity ->
                     reveal("add_api_profile").performClick()
@@ -171,10 +171,12 @@ class ApiConnectionSettingsTest {
                     assertEquals(1, away.requests.size)
                     assertTrue(away.requests.single().header.contains("Authorization: Bearer away-test-key"))
                     assertEquals("away-model", JSONObject(away.requests.single().body).getString("model"))
-                    val batchPayload = JSONObject(away.requests.single().body)
-                    assertEquals("photo_annotation_batch", batchPayload.getJSONObject("response_format").getJSONObject("json_schema").getString("name"))
-                    assertEquals(12288, batchPayload.getInt("max_tokens"))
-                    assertEquals(2, batchPayload.getJSONArray("messages").getJSONObject(0).getJSONArray("content").length())
+                    val payload = JSONObject(away.requests.single().body)
+                    assertTrue(away.requests.single().header.startsWith("POST /v1/responses "))
+                    assertEquals("photo_annotation", payload.getJSONObject("text").getJSONObject("format").getString("name"))
+                    val parts = payload.getJSONArray("input").getJSONObject(0).getJSONArray("content")
+                    assertEquals(2, parts.length())
+                    assertEquals("input_image", parts.getJSONObject(1).getString("type"))
                     reveal("delete_api_profile").assertIsNotEnabled()
                     reveal("api_editor_back").performClick()
                     reveal("activate_profile_default").performClick()
@@ -269,6 +271,82 @@ class ApiConnectionSettingsTest {
         }
     }
 
+    @Test fun discoversPersistsSelectsAndTestsAnAnthropicProvider() = withSettings { original ->
+        MockChatConnectionServer().use { server ->
+            val store = SettingsStore(context)
+            val draft = InferenceConfig(server.endpoint.removeSuffix("/v1"), "vision-b", true, "catalog-key",
+                protocol = ApiProtocol.MESSAGES)
+            launchSettings().use {
+                reveal("add_api_profile").performClick()
+                reveal("profile_name_input").performTextReplacement("Vision Provider")
+                reveal("endpoint_input").performTextReplacement(draft.endpoint)
+                reveal("api_key_input").performTextReplacement(draft.apiKey)
+                reveal("protocol_anthropic-messages").performClick()
+                val order = listOf("profile_name_input", "endpoint_input", "api_key_input",
+                    "protocol_openai-responses", "fetch_models", "model_input", "test_model_api")
+                val tops = order.map { rule.onNodeWithTag(it).getUnclippedBoundsInRoot().top }
+                assertEquals(tops.sorted(), tops)
+                val left = rule.onNodeWithTag("protocol_openai-responses").getUnclippedBoundsInRoot()
+                val right = rule.onNodeWithTag("protocol_anthropic-messages").getUnclippedBoundsInRoot()
+                assertEquals(left.top, right.top)
+                assertTrue(left.left < right.left && left.right < right.right)
+                reveal("fetch_models").performClick()
+                rule.waitUntil(10_000) { rule.onAllNodesWithTag("model_list").fetchSemanticsNodes().isNotEmpty() }
+                rule.onNode(isDialog()).saveRoadmapScreenshot("provider-models.png")
+                val lookups = server.requests.toList()
+                assertEquals(2, lookups.size)
+                assertTrue(lookups.last().header.startsWith("GET /v1/models?after_id=vision-a "))
+                val lookup = lookups.first()
+                assertTrue(lookup.header.startsWith("GET /v1/models "))
+                assertTrue(lookup.header.contains("x-api-key: catalog-key", ignoreCase = true))
+                assertTrue(lookup.body.isEmpty())
+                assertEquals(listOf("vision-a", "vision-b"), SettingsStore(context).loadProfiles().modelsFor(draft))
+                assertEquals(original, store.load())
+                rule.onNodeWithTag("model_option_vision-b").performClick()
+                reveal("remote_consent").performClick()
+                reveal("save_settings").performClick()
+            }
+            launchSettings().use { activity ->
+                val profile = store.loadProfiles().profiles.single { it.name == "Vision Provider" }
+                assertEquals(draft, profile.config)
+                reveal("edit_profile_${profile.id}").performClick()
+                rule.waitUntil(5_000) {
+                    var ready = false
+                    activity.onActivity { ready = it.findViewById<android.view.View>(R.id.startup_loading) == null }
+                    ready
+                }
+                rule.onRoot().saveRoadmapScreenshot("provider-card.png")
+                reveal("model_input").assertTextContains("vision-b")
+                reveal("choose_model").performClick()
+                rule.onNodeWithTag("model_option_vision-a").assertExists()
+                rule.onNodeWithText("关闭").performClick()
+                assertEquals(2, server.requests.size)
+                server.status = 401
+                reveal("fetch_models").performClick()
+                rule.waitUntil(10_000) { rule.onAllNodes(hasText("API 鉴权失败", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals(listOf("vision-a", "vision-b"), store.loadProfiles().modelsFor(draft))
+                reveal("model_input").assertTextContains("vision-b")
+                server.status = 200
+                reveal("test_model_api").performClick()
+                awaitResult("连接成功：vision-b")
+                val request = server.requests.last()
+                assertTrue(request.header.startsWith("POST /v1/messages "))
+                assertTrue(request.header.contains("anthropic-version: 2023-06-01", ignoreCase = true))
+                val body = JSONObject(request.body)
+                val parts = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content")
+                assertEquals(2, parts.length())
+                val source = parts.getJSONObject(0).getJSONObject("source")
+                assertEquals("image/jpeg", source.getString("media_type"))
+                val bytes = Base64.decode(source.getString("data"), Base64.NO_WRAP)
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                try { assertEquals(64, bitmap.width); assertEquals(64, bitmap.height) } finally { bitmap.recycle() }
+                reveal("protocol_openai-responses").performClick()
+                rule.onNodeWithTag("choose_model").assertDoesNotExist()
+                assertEquals(4, server.requests.size)
+            }
+        }
+    }
+
     private fun launchSettings(): ActivityScenario<MainActivity> {
         val intent = Intent(context, MainActivity::class.java).putDockDestination(DockDestination.AGENT, showAgentSettings = true)
         val scenario = ActivityScenario.launch<MainActivity>(intent)
@@ -305,7 +383,7 @@ class ApiConnectionSettingsTest {
         val store = SettingsStore(context)
         val file = java.io.File(context.noBackupFilesDir, "external-api.enc")
         val original = file.takeIf { it.exists() }?.readBytes()
-        val saved = InferenceConfig("http://127.0.0.1:1/v1", "saved-model", false, "saved-key")
+        val saved = InferenceConfig("http://127.0.0.1:1/v1", "saved-model", false, "saved-key", protocol = ApiProtocol.CHAT)
         store.save(saved)
         try { block(saved) } finally {
             if (original != null) file.writeBytes(original) else file.delete()
@@ -332,22 +410,24 @@ private class MockChatConnectionServer(holdResponse: Boolean = false) : Closeabl
                     val next = input.read(); check(next >= 0); header.append(next.toChar())
                     check(header.length < 16_384)
                 }
-                val length = header.lines().first { it.startsWith("Content-Length:", true) }.substringAfter(':').trim().toInt()
+                val length = header.lines().firstOrNull { it.startsWith("Content-Length:", true) }?.substringAfter(':')?.trim()?.toInt() ?: 0
                 val body = ByteArray(length)
                 var read = 0
                 while (read < length) { val n = input.read(body, read, length - read); check(n > 0); read += n }
                 requests += Request(header.toString(), String(body, Charsets.UTF_8))
                 check(gate.await(45, TimeUnit.SECONDS))
-                val payload = JSONObject(String(body, Charsets.UTF_8))
-                val contract = payload.getJSONObject("response_format").getJSONObject("json_schema")
-                val responseContent = if (contract.getString("name") == "photo_annotation_batch") {
-                    val count = contract.getJSONObject("schema").getJSONObject("properties").getJSONObject("photos").getInt("maxItems")
-                    JSONObject().put("photos", JSONArray((count downTo 1).map { slot ->
-                        JSONObject().put("slot", slot).put("annotation", JSONObject(content))
-                    })).toString()
-                } else content
-                val response = if (status != 200) "secret-server-body" else JSONObject().put("choices", JSONArray()
-                    .put(JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", responseContent)))).toString()
+                val response = when {
+                    status != 200 -> "secret-server-body"
+                    header.startsWith("GET /v1/models ") -> """{"data":[{"id":"vision-a"}],"has_more":true,"last_id":"vision-a"}"""
+                    header.startsWith("GET ") -> """{"data":[{"id":"vision-a"},{"id":"vision-b"},{"id":"vision-a"}]}"""
+                    header.startsWith("POST /v1/responses ") -> JSONObject().put("status", "completed")
+                        .put("output", JSONArray().put(JSONObject().put("type", "message").put("content",
+                            JSONArray().put(JSONObject().put("type", "output_text").put("text", content))))).toString()
+                    header.startsWith("POST /v1/messages ") -> JSONObject().put("stop_reason", "end_turn")
+                        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", content))).toString()
+                    else -> JSONObject().put("choices", JSONArray()
+                        .put(JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", content)))).toString()
+                }
                 val bytes = response.toByteArray(Charsets.UTF_8)
                 connection.getOutputStream().apply {
                     write("HTTP/1.1 $status Mock\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())

@@ -114,3 +114,11 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 - [x] 相册统一提供关键词和 Agent 搜索。「搜索照片」标题右侧是「Agent 搜索」开关。两种模式共用输入框和结果列表，打开后使用当前 API 规划搜索。Agent 页保留照片标注、任务进度和设置。
 
 实现和验证见 [0.9.0 验收记录](docs/roadmap-0.9.0-validation.md)。
+
+## Roadmap 0.10.0 API 设置优化
+
+- [x] Provider 卡片从上到下设置名称、Base URL、API Key、OpenAI Responses／Anthropic Messages 双选开关、获取模型列表与模型选择、图片连接测试。每项独占一行。
+- [x] 点击「获取模型列表」从 `GET /v1/models` 读取模型并立即加密保存。重开设置可从已保存列表选择模型。点击「测试连接」向所选模型发送一张生成的 JPEG。
+- [x] 标注与 Agent 搜索使用所选协议。升级前保存的 Chat Completions 配置可继续使用。
+
+实现和验证见 [0.10.0 验收记录](docs/roadmap-0.10.0-validation.md)。

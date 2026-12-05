@@ -6,7 +6,6 @@ import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import android.util.Size
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -96,7 +95,7 @@ class ApiVlmClient(
             Log.i(VLM_LOG_TAG, "request attempt=${attemptIndex + 1} thumbnail=${image.width}x${image.height}")
             val parsed = try {
                 onStage("请求模型，等待响应")
-                api.complete(AnnotationRequestFactory.create(config.modelName, image.base64))
+                api.complete(AnnotationRequestFactory.create(config.modelName, image.base64, config.protocol))
             } catch (error: ApiRequestException) {
                 if (attemptIndex != 0 || error.status !in setOf(400, 413) || !error.contextOverflow) throw error
                 contextOverflow = error
@@ -124,7 +123,7 @@ class ApiVlmClient(
             }
             val response = try {
                 onStage("请求模型，等待整组响应")
-                api.complete(AnnotationRequestFactory.createBatch(config.modelName, image.base64, uris.size))
+                api.complete(AnnotationRequestFactory.createBatch(config.modelName, image.base64, uris.size, config.protocol))
             } catch (error: ApiRequestException) {
                 if (attempt != 0 || error.status !in setOf(400, 413) || !error.contextOverflow) throw error
                 contextOverflow = error
@@ -150,17 +149,11 @@ class ApiVlmClient(
 private const val VLM_LOG_TAG = "APM.VLM"
 
 object AnnotationRequestFactory {
-    fun create(modelName: String, imageBase64: String): JSONObject = ExternalApiClient.request(
-        modelName, imageMessages(AnnotationContract.prompt(), imageBase64), "photo_annotation", AnnotationContract.schema(),
-    )
+    fun create(modelName: String, imageBase64: String, protocol: ApiProtocol = ApiProtocol.CHAT): JSONObject =
+        ProviderPayload.request(protocol, modelName, AnnotationContract.prompt(), "photo_annotation",
+            AnnotationContract.schema(), imageBase64)
 
-    fun createBatch(modelName: String, imageBase64: String, count: Int): JSONObject = ExternalApiClient.request(
-        modelName, imageMessages(BatchAnnotationContract.prompt(count), imageBase64),
-        "photo_annotation_batch", BatchAnnotationContract.schema(count),
-    ).put("max_tokens", 1536 * count)
-
-    private fun imageMessages(prompt: String, imageBase64: String) = JSONArray().put(JSONObject().put("role", "user")
-        .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
-            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject()
-                .put("url", "data:image/jpeg;base64,$imageBase64")))))
+    fun createBatch(modelName: String, imageBase64: String, count: Int, protocol: ApiProtocol = ApiProtocol.CHAT): JSONObject =
+        ProviderPayload.request(protocol, modelName, BatchAnnotationContract.prompt(count), "photo_annotation_batch",
+            BatchAnnotationContract.schema(count), imageBase64, maxTokens = 1536 * count)
 }

@@ -28,6 +28,26 @@ class ApmDatabaseTest {
         names.forEach(context::deleteDatabase)
     }
 
+    @Test fun annotationProvenanceAndPendingWorkFollowTheSelectedProtocol() {
+        ApmDatabase(context, databaseName("provider-provenance")).use { db ->
+            val photo = scannedPhoto(1)
+            val versions = BatchAnnotationContract.compatiblePromptVersions
+            db.upsertAccessiblePhotos(listOf(photo))
+            db.replaceAnnotationSelection(listOf(photo.photoId))
+            for (protocol in listOf(ApiProtocol.CHAT, ApiProtocol.RESPONSES, ApiProtocol.MESSAGES)) {
+                assertEquals(1, db.pendingSelectedPhotos("vision", versions, protocol).size)
+                assertEquals(1, db.pendingAllPhotos("vision", versions, protocol).size)
+                db.insertAnnotationGroup(listOf(photo.photoId to annotation("照片")), "vision", AnnotationContract.PROMPT_VERSION, protocol)
+                assertTrue(db.pendingSelectedPhotos("vision", versions, protocol).isEmpty())
+                assertTrue(db.pendingAllPhotos("vision", versions, protocol).isEmpty())
+            }
+            val stored = db.readableDatabase.rawQuery("SELECT DISTINCT provider FROM photo_annotations", null).use { cursor ->
+                buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            assertEquals(ApiProtocol.entries.map { it.id }.toSet(), stored)
+        }
+    }
+
     @Test fun compatibleBatchAnnotationsAreSkippedAndGroupWritesAreAtomic() {
         val db = ApmDatabase(context, databaseName("collage-atomic"))
         try {

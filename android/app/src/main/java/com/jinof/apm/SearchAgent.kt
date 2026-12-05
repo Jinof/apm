@@ -102,9 +102,8 @@ class ApiSearchPlanner(
         val prompt = """你是一个最小化的私人相册搜索 Agent。你只有一个只读工具 search_photos，能按一个短关键词搜索中文描述、标签、天色、天空、物体与数量、人物外观、动作、场景、天气、可见文字。
 把用户请求拆成 1 到 4 个原子搜索词。所有条件必须同时满足时 match=all；任一条件即可时 match=any。不要规划扫描、标注、删除、移动或修改操作，不要猜测人物或宠物身份。
 用户请求：$request"""
-        val parsed = api.complete(ExternalApiClient.request(
-            api.config.modelName,
-            JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
+        val parsed = api.complete(ProviderPayload.request(
+            api.config.protocol, api.config.modelName, prompt,
             "photo_search_plan",
             planSchema(),
         ))

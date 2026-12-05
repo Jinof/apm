@@ -487,7 +487,7 @@ class ApmDatabase(
         pendingAllPhotos(modelName, listOf(promptVersion))
 
     @Synchronized
-    fun pendingAllPhotos(modelName: String, promptVersions: List<String>): List<PendingPhoto> {
+    fun pendingAllPhotos(modelName: String, promptVersions: List<String>, protocol: ApiProtocol = ApiProtocol.CHAT): List<PendingPhoto> {
         require(promptVersions.isNotEmpty())
         val sql = """
             SELECT location.photo_id, MIN(location.uri) AS uri, MIN(location.display_name) AS display_name
@@ -496,14 +496,14 @@ class ApmDatabase(
               AND NOT EXISTS (
                   SELECT 1 FROM photo_annotations AS annotation
                   WHERE annotation.photo_id = location.photo_id
-                    AND annotation.provider = 'openai-compatible'
+                    AND annotation.provider = ?
                     AND annotation.model_name = ?
                     AND annotation.prompt_version IN (${promptVersions.joinToString(",") { "?" }})
             )
             GROUP BY location.photo_id
             ORDER BY COALESCE(MAX(location.date_taken_millis), MAX(location.modified_seconds) * 1000) DESC
         """.trimIndent()
-        return readableDatabase.rawQuery(sql, (listOf(modelName) + promptVersions).toTypedArray()).use { cursor ->
+        return readableDatabase.rawQuery(sql, (listOf(protocol.id, modelName) + promptVersions).toTypedArray()).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     add(PendingPhoto(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
@@ -517,7 +517,7 @@ class ApmDatabase(
         pendingSelectedPhotos(modelName, listOf(promptVersion))
 
     @Synchronized
-    fun pendingSelectedPhotos(modelName: String, promptVersions: List<String>): List<PendingPhoto> {
+    fun pendingSelectedPhotos(modelName: String, promptVersions: List<String>, protocol: ApiProtocol = ApiProtocol.CHAT): List<PendingPhoto> {
         require(promptVersions.isNotEmpty())
         val sql = """
             SELECT location.photo_id, MIN(location.uri) AS uri, MIN(location.display_name) AS display_name
@@ -527,14 +527,14 @@ class ApmDatabase(
               AND NOT EXISTS (
                   SELECT 1 FROM photo_annotations AS annotation
                   WHERE annotation.photo_id = location.photo_id
-                    AND annotation.provider = 'openai-compatible'
+                    AND annotation.provider = ?
                     AND annotation.model_name = ?
                     AND annotation.prompt_version IN (${promptVersions.joinToString(",") { "?" }})
               )
             GROUP BY location.photo_id
             ORDER BY MIN(selection.selected_at), location.photo_id
         """.trimIndent()
-        return readableDatabase.rawQuery(sql, (listOf(modelName) + promptVersions).toTypedArray()).use { cursor ->
+        return readableDatabase.rawQuery(sql, (listOf(protocol.id, modelName) + promptVersions).toTypedArray()).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
                     add(PendingPhoto(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
@@ -549,6 +549,7 @@ class ApmDatabase(
         annotation: PhotoAnnotation,
         modelName: String,
         promptVersion: String,
+        protocol: ApiProtocol = ApiProtocol.CHAT,
     ): Long {
         val valid = FacetRules.validate(
             annotation.copy(
@@ -567,7 +568,7 @@ class ApmDatabase(
                 put("visible_text", valid.visibleText)
                 put("recognized_subjects_json", "[]")
                 put("subject_mentions_json", serialized.getJSONArray("subject_mentions").toString())
-                put("provider", "openai-compatible")
+                put("provider", protocol.id)
                 put("model_name", modelName)
                 put("prompt_version", promptVersion)
                 put("created_at", Instant.now().toString())
@@ -579,12 +580,13 @@ class ApmDatabase(
     @Synchronized
     fun insertAnnotationGroup(
         annotations: List<Pair<String, PhotoAnnotation>>, modelName: String, promptVersion: String,
+        protocol: ApiProtocol = ApiProtocol.CHAT,
     ) {
         require(annotations.size in 1..8 && annotations.map { it.first }.distinct().size == annotations.size)
         val db = writableDatabase
         db.beginTransaction()
         try {
-            annotations.forEach { (id, annotation) -> insertAnnotation(id, annotation, modelName, promptVersion) }
+            annotations.forEach { (id, annotation) -> insertAnnotation(id, annotation, modelName, promptVersion, protocol) }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }

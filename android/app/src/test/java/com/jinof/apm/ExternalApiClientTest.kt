@@ -38,7 +38,7 @@ class ExternalApiClientTest {
 
     @Test fun rejectsRefusalTruncationMissingAndMalformedContent() {
         val valid = completion("{\"ok\":true}")
-        assertTrue(ExternalApiClient.structuredContent(valid).getBoolean("ok"))
+        assertTrue(ProviderPayload.result(ApiProtocol.CHAT, valid).getBoolean("ok"))
         for (candidate in listOf(
             completion("{\"ok\":true}", "length"),
             completion("{\"ok\":true}", "content_filter"),
@@ -47,7 +47,7 @@ class ExternalApiClientTest {
             JSONObject().put("choices", JSONArray()),
             JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop").put("message", JSONObject().put("content", 42)))),
         )) {
-            val error = assertThrows(IllegalStateException::class.java) { ExternalApiClient.structuredContent(candidate) }
+            val error = assertThrows(IllegalStateException::class.java) { ProviderPayload.result(ApiProtocol.CHAT, candidate) }
             assertFalse(error.message.orEmpty().contains("private refusal text"))
             assertNull(error.cause)
         }
@@ -104,6 +104,56 @@ class ExternalApiClientTest {
         }
     }
 
+    @Test fun discoveryUsesVersionedPrefixProtocolAuthAndNeedsNoModelOrPhotoPermission() {
+        for (protocol in listOf(ApiProtocol.RESPONSES, ApiProtocol.MESSAGES)) {
+            for (suffix in listOf("/proxy", "/proxy/v1/")) {
+                val seen = AtomicReference<String>()
+                withServer(200, """{"data":[{"id":"b"},{"id":"a"},{"id":"b"},{}]}""", seen = seen) { base ->
+                    val draft = base.copy(endpoint = base.endpoint.removeSuffix("/v1") + suffix, modelName = "", allowRemote = false, protocol = protocol)
+                    assertEquals(listOf("b", "a"), ExternalApiClient.fetchModels(draft))
+                }
+                val request = seen.get()
+                assertTrue(request.startsWith("GET /proxy/v1/models "))
+                assertTrue(request.substringAfter("\r\n\r\n").isEmpty())
+                assertTrue(request.contains(if (protocol == ApiProtocol.MESSAGES) "x-api-key: test-secret" else "Authorization: Bearer test-secret", true))
+            }
+        }
+        for (invalid in listOf("{}", """{"data":[]}""")) withServer(200, invalid) { config ->
+            assertThrows(IllegalStateException::class.java) { ExternalApiClient.fetchModels(config) }
+        }
+    }
+
+    @Test fun nativeProtocolsPlanTextAndRejectIncompleteOrRefusedResults() {
+        val plan = """{"summary":"猫","queries":["猫"],"match":"all"}"""
+        val message = JSONObject().put("type", "message").put("content", JSONArray()
+            .put(JSONObject().put("type", "output_text").put("text", plan)))
+        val responses = JSONObject().put("status", "completed").put("error", JSONObject.NULL)
+            .put("output", JSONArray().put(JSONObject().put("type", "reasoning")).put(message))
+        val messages = JSONObject().put("stop_reason", "end_turn").put("content", JSONArray()
+            .put(JSONObject().put("type", "text").put("text", plan)))
+        for ((protocol, reply) in listOf(ApiProtocol.RESPONSES to responses, ApiProtocol.MESSAGES to messages)) {
+            val seen = AtomicReference<String>()
+            withServer(200, reply.toString(), seen = seen) { config ->
+                ApiSearchPlanner(config.copy(protocol = protocol)).use { assertEquals(listOf("猫"), it.plan("猫").queries) }
+            }
+            val body = JSONObject(seen.get().substringAfter("\r\n\r\n"))
+            val isMessages = protocol == ApiProtocol.MESSAGES
+            assertTrue(seen.get().startsWith("POST /v1/" + (if (isMessages) "messages " else "responses ")))
+            assertTrue(body.has(if (isMessages) "messages" else "input"))
+            assertFalse(body.toString().contains("image/jpeg"))
+            val batch = AnnotationRequestFactory.createBatch("vision", "abcd", 3, protocol)
+            assertEquals(4608, batch.getInt(if (isMessages) "max_tokens" else "max_output_tokens"))
+            assertTrue(batch.toString().contains("abcd"))
+            assertThrows(IllegalStateException::class.java) {
+                ProviderPayload.result(protocol, JSONObject(reply.toString()).put(if (isMessages) "stop_reason" else "status", if (isMessages) "max_tokens" else "incomplete"))
+            }
+        }
+        val refusal = JSONObject().put("type", "refusal").put("refusal", "private text")
+        message.put("content", JSONArray().put(refusal))
+        val error = assertThrows(IllegalStateException::class.java) { ProviderPayload.result(ApiProtocol.RESPONSES, responses) }
+        assertFalse(error.message.orEmpty().contains("private"))
+    }
+
     private fun assertStrictSchema(schema: JSONObject) {
         assertTrue("Schema must declare a type: $schema", schema.has("type"))
         when (schema.getString("type")) {
@@ -151,7 +201,7 @@ class ExternalApiClientTest {
                     }
                 }
             }
-            try { block(InferenceConfig("http://127.0.0.1:${server.localPort}/v1", "vision", true, "test-secret")) }
+            try { block(InferenceConfig("http://127.0.0.1:${server.localPort}/v1", "vision", true, "test-secret", protocol = ApiProtocol.CHAT)) }
             finally { worker.join(5000) }
         }
     }

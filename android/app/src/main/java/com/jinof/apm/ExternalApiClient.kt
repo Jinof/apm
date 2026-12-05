@@ -4,9 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
-import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 
 internal class ApiRequestException(
     val status: Int,
@@ -18,15 +16,53 @@ internal class ApiRequestException(
     else -> "API 请求失败（HTTP $status）"
 })
 
-/** Shared OpenAI-compatible transport. Server bodies and credentials never become UI errors. */
-internal class ExternalApiClient(
-    candidateConfig: InferenceConfig,
-    private val readTimeoutMillis: Int = 180_000,
-) : java.io.Closeable {
+/** Inference always validates consent and model before any photo is read. */
+internal class ExternalApiClient(candidateConfig: InferenceConfig, readTimeoutMillis: Int = 180_000) : java.io.Closeable {
+    val config = EndpointPolicy.validate(candidateConfig)
+    private val http = ProviderHttp(config, readTimeoutMillis)
+    override fun close() = http.close()
+
+    fun complete(body: JSONObject): JSONObject {
+        val url = when (config.protocol) {
+            ApiProtocol.CHAT -> "${config.endpoint}/chat/completions"
+            ApiProtocol.RESPONSES -> "${config.versionedBase}/responses"
+            ApiProtocol.MESSAGES -> "${config.versionedBase}/messages"
+        }
+        return ProviderPayload.result(config.protocol, http.request(url, body))
+    }
+
+    companion object {
+        internal const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+        fun fetchModels(candidate: InferenceConfig): List<String> {
+            val config = EndpointPolicy.validateAddress(candidate.copy(apiKey = candidate.apiKey.trim()))
+            val endpoint = "${config.versionedBase}/models"
+            val ids = linkedSetOf<String>()
+            ProviderHttp(config, 30_000).use { http ->
+                val cursors = mutableSetOf<String>()
+                var url = endpoint
+                while (true) {
+                    val response = http.request(url)
+                    val data = response.optJSONArray("data") ?: error("API 的模型列表格式无效")
+                    for (i in 0 until data.length()) {
+                        val id = data.optJSONObject(i)?.opt("id") as? String
+                        if (!id.isNullOrBlank()) ids.add(id.trim())
+                    }
+                    if (config.protocol != ApiProtocol.MESSAGES || !response.optBoolean("has_more")) break
+                    val cursor = response.opt("last_id") as? String
+                    check(!cursor.isNullOrBlank() && cursors.add(cursor)) { "API 的模型列表分页无效" }
+                    url = "$endpoint?after_id=" + java.net.URLEncoder.encode(cursor, "UTF-8")
+                }
+            }
+            check(ids.isNotEmpty()) { "API 未返回可选模型" }
+            return ids.toList()
+        }
+    }
+}
+
+private class ProviderHttp(private val config: InferenceConfig, private val readTimeoutMillis: Int) : java.io.Closeable {
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
-    val config = EndpointPolicy.validate(candidateConfig)
-
     init { require(readTimeoutMillis in 1..180_000) }
 
     override fun close() {
@@ -34,9 +70,9 @@ internal class ExternalApiClient(
         connections.forEach { it.disconnect() }
     }
 
-    fun complete(body: JSONObject): JSONObject {
+    fun request(address: String, body: JSONObject? = null): JSONObject {
         if (closed.get() || Thread.currentThread().isInterrupted) throw InterruptedException()
-        val url = URL("${config.endpoint}/chat/completions")
+        val url = URL(address)
         val connection = (if (EndpointPolicy.isLocalNetwork(config)) {
             url.openConnection(Proxy.NO_PROXY)
         } else {
@@ -45,19 +81,24 @@ internal class ExternalApiClient(
         connections.add(connection)
         try {
             if (closed.get() || Thread.currentThread().isInterrupted) throw InterruptedException()
-            connection.requestMethod = "POST"
+            connection.requestMethod = if (body == null) "GET" else "POST"
             connection.connectTimeout = 10_000
             connection.readTimeout = readTimeoutMillis
             connection.instanceFollowRedirects = false
-            connection.doOutput = true
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (config.apiKey.isNotEmpty()) {
+            if (config.protocol == ApiProtocol.MESSAGES) {
+                connection.setRequestProperty("anthropic-version", "2023-06-01")
+                if (config.apiKey.isNotEmpty()) connection.setRequestProperty("x-api-key", config.apiKey)
+            } else if (config.apiKey.isNotEmpty()) {
                 connection.setRequestProperty("Authorization", "Bearer ${config.apiKey}")
             }
-            val request = body.toString().toByteArray(Charsets.UTF_8)
-            connection.setFixedLengthStreamingMode(request.size)
-            connection.outputStream.use { it.write(request) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                val bytes = body.toString().toByteArray(Charsets.UTF_8)
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val bytes = stream?.use { input ->
@@ -66,12 +107,12 @@ internal class ExternalApiClient(
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    check(output.size() + count <= MAX_RESPONSE_BYTES) { "API 响应过大" }
+                    check(output.size() + count <= ExternalApiClient.MAX_RESPONSE_BYTES) { "API 响应过大" }
                     output.write(buffer, 0, count)
                 }
                 output.toByteArray()
             } ?: byteArrayOf()
-            val response = runCatching { parseObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
+            val response = runCatching { ProviderPayload.parseObject(String(bytes, Charsets.UTF_8)) }.getOrNull()
             if (status !in 200..299) {
                 val error = response?.optJSONObject("error")
                 val overflow = error?.let {
@@ -82,8 +123,8 @@ internal class ExternalApiClient(
                 throw ApiRequestException(status, overflow)
             }
             check(response != null) { "API 返回了无效的 JSON 响应" }
-            check(!response.has("error")) { "API 返回错误，未生成结果" }
-            return structuredContent(response)
+            check(response.isNull("error")) { "API 返回错误，未生成结果" }
+            return response
         } catch (error: InterruptedException) {
             throw error
         } catch (error: IllegalStateException) {
@@ -97,43 +138,5 @@ internal class ExternalApiClient(
             connections.remove(connection)
             connection.disconnect()
         }
-    }
-
-    companion object {
-        internal const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-
-        internal fun structuredContent(response: JSONObject): JSONObject {
-            try {
-                val choices = response.getJSONArray("choices")
-                check(choices.length() == 1) { "API 返回的候选结果数量无效" }
-                val choice = choices.getJSONObject(0)
-                val message = choice.getJSONObject("message")
-                check(message.isNull("refusal") || message.optString("refusal").isEmpty()) { "API 拒绝了此请求" }
-                check(choice.getString("finish_reason") == "stop") { "API 返回的内容未完整生成" }
-                val content = message.get("content")
-                check(content is String && content.isNotBlank()) { "API 返回的内容为空或格式无效" }
-                return parseObject(content)
-            } catch (error: IllegalStateException) {
-                throw error
-            } catch (_: Exception) {
-                throw IllegalStateException("API 返回的结构化内容无效")
-            }
-        }
-
-        private fun parseObject(text: String): JSONObject {
-            val tokens = JSONTokener(text)
-            val value = tokens.nextValue()
-            check(value is JSONObject && tokens.nextClean() == '\u0000') { "API 返回的结构化内容无效" }
-            return value
-        }
-
-        internal fun request(model: String, messages: JSONArray, schemaName: String, schema: JSONObject): JSONObject =
-            JSONObject()
-                .put("model", model)
-                .put("messages", messages)
-                .put("stream", false)
-                .put("response_format", JSONObject()
-                    .put("type", "json_schema")
-                    .put("json_schema", JSONObject().put("name", schemaName).put("strict", true).put("schema", schema)))
     }
 }

@@ -455,8 +455,8 @@ class MainActivity : ComponentActivity() {
                 val promptVersion = if (config.mergeCount == 1) AnnotationContract.PROMPT_VERSION else BatchAnnotationContract.PROMPT_VERSION
                 val scopeCount = if (scope == AnnotationScope.SELECTED) database.annotationSelectionCount() else database.accessibleCount()
                 val pending = if (scope == AnnotationScope.SELECTED) {
-                    database.pendingSelectedPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions)
-                } else database.pendingAllPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions)
+                    database.pendingSelectedPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions, config.protocol)
+                } else database.pendingAllPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions, config.protocol)
                 if (scanReport != null || catalogPhotos == null) publishLibraryState()
                 var gallery = checkNotNull(catalogPhotos)
                 task = task.copy(total = pending.size, skipped = (scopeCount - pending.size).coerceAtLeast(0), phase = "标注中")
@@ -483,7 +483,7 @@ class MainActivity : ComponentActivity() {
                                 check(annotations.size == group.size)
                                 val byId = group.mapIndexed { index, photo -> photo.photoId to annotations[index] }.toMap()
                                 task = task.log("写入本地标注 · ${group.size} 张", SystemClock.elapsedRealtime())
-                                database.insertAnnotationGroup(byId.toList(), config.modelName, promptVersion)
+                                database.insertAnnotationGroup(byId.toList(), config.modelName, promptVersion, config.protocol)
                                 val annotatedAt = Instant.now().toString()
                                 gallery = gallery.map { card ->
                                     byId[card.photoId]?.let { annotation -> card.copy(annotation = annotation,

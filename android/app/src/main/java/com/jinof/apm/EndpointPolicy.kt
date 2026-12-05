@@ -8,9 +8,14 @@ object EndpointPolicy {
     fun validate(config: InferenceConfig): InferenceConfig {
         require(config.mergeCount in 1..8) { "合并张数需为 1 至 8" }
         require(config.concurrency in 1..8) { "并发度需为 1 至 8" }
-        val endpoint = config.endpoint.trim().trimEnd('/')
         val model = config.modelName.trim()
         require(model.isNotEmpty()) { "请填写 API 模型名称" }
+        require(config.allowRemote) { "请允许将照片和搜索请求发送到此 API" }
+        return validateAddress(config).copy(modelName = model)
+    }
+
+    fun validateAddress(config: InferenceConfig): InferenceConfig {
+        val endpoint = config.endpoint.trim().trimEnd('/')
         val uri = try {
             URI(endpoint)
         } catch (error: Exception) {
@@ -23,9 +28,8 @@ object EndpointPolicy {
             uri.port in -1..65535 && uri.path.orEmpty().split('/').none { it == ".." || it == "." }) {
             "API 地址必须是无账号、查询参数和片段的绝对地址"
         }
-        require(config.allowRemote) { "请允许将照片和搜索请求发送到此 API" }
         require(config.apiKey.length <= 4096 && config.apiKey.all { it.code in 33..126 }) { "API 密钥格式无效" }
-        return config.copy(endpoint = endpoint, modelName = model)
+        return config.copy(endpoint = endpoint)
     }
 
     fun isLoopback(config: InferenceConfig): Boolean {

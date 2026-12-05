@@ -64,6 +64,7 @@ class SettingsStoreTest {
                     .commit())
                 val migrated = store.load()
                 assertEquals(expectedEndpoint, migrated.endpoint)
+                assertEquals(ApiProtocol.CHAT, migrated.protocol)
                 assertEquals("explicit-old-model", migrated.modelName)
                 assertEquals("", migrated.apiKey)
                 assertTrue(migrated.allowRemote)
@@ -127,8 +128,19 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun fetchingModelsCannotReplaceAnUnreadableEncryptedProfile() = withIsolatedStore { context, store ->
+        val file = File(context.noBackupFilesDir, "external-api.enc")
+        val original = byteArrayOf(1, 2, 3)
+        file.writeBytes(original)
+        assertThrows(IllegalStateException::class.java) {
+            store.saveModelCatalog(InferenceConfig("https://gateway.example/v1"), listOf("vision"))
+        }
+        assertTrue(original.contentEquals(file.readBytes()))
+    }
+
+    @Test
     fun oldEncryptedConfigurationRemainsByteIdenticalUntilExplicitEdit() = withIsolatedStore { context, store ->
-        val old = InferenceConfig("https://old.example.test/proxy/v1", "old-model", true, "old-secret")
+        val old = InferenceConfig("https://old.example.test/proxy/v1", "old-model", true, "old-secret", protocol = ApiProtocol.CHAT)
         store.save(old) // Ensure the same installed Keystore key exists for a v1 fixture.
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
