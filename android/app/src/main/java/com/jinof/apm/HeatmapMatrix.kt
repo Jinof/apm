@@ -123,14 +123,14 @@ private fun AccessibleMatrixRows(
                     for (col in 0 until HEATMAP_COLUMNS) {
                         val slot = row * HEATMAP_COLUMNS + col
                         val cell = grid.cells.getOrNull(slot)
-                        if (cell == null || !cell.inYear) Spacer(Modifier) else {
+                        if (cell == null || !cell.inRange) Spacer(Modifier) else {
                             val isSelected = selectedDate == cell.startDate
                             val range = remember(mode, cell) { PhotoHeatmapSelection(mode, cell.startDate, cell.endDate, cell.count) }
                             val description = remember(cell, mode, isSelected, today) {
                                 buildString {
                                     if (cell is PhotoHeatmapDayCell) append(cell.description)
                                     else append("${heatmapSelectionLabel(range)}，${cell.count}张照片，热度${cell.level}级")
-                                    if (mode == PhotoHeatmapGranularity.DAY && today == cell.startDate) append("，今天")
+                                    if (cell.contains(today)) append(if (mode == PhotoHeatmapGranularity.DAY) "，今天" else "，含今天")
                                     if (isSelected) append("，已选择")
                                 }
                             }
@@ -188,7 +188,11 @@ private class MatrixGrid(
     private val periodLabels = when (mode) {
         PhotoHeatmapGranularity.DAY -> emptyList()
         PhotoHeatmapGranularity.WEEK -> cells.map { "${it.startDate.monthValue}/${it.startDate.dayOfMonth}" }
-        PhotoHeatmapGranularity.MONTH -> MONTH_NAMES
+        PhotoHeatmapGranularity.MONTH -> cells.map { cell ->
+            val date = cell.startDate
+            if (cells.size > 12 && date.month == model.window.start.month) "${date.year}.${date.monthValue.toString().padStart(2, '0')}"
+            else MONTH_NAMES[date.monthValue - 1]
+        }
     }
     private val monthCounts = if (mode == PhotoHeatmapGranularity.MONTH) cells.map { "${it.count}张" } else emptyList()
 
@@ -202,7 +206,7 @@ private class MatrixGrid(
     fun cellAt(px: Float, py: Float): PhotoHeatmapCell? {
         if (px < x.first() || py < y.first() || px >= x.last() || py >= y.last()) return null
         val slot = y.indexOfLast { it <= py } * HEATMAP_COLUMNS + x.indexOfLast { it <= px }
-        return cells.getOrNull(slot)?.takeIf { it.inYear && it.count > 0 }
+        return cells.getOrNull(slot)?.takeIf { it.inRange && it.count > 0 }
     }
 
     fun draw(canvas: Canvas, palette: HeatmapMatrixPalette, selectedDate: LocalDate?, today: LocalDate, focused: LocalDate?) {
@@ -211,12 +215,13 @@ private class MatrixGrid(
             text.textSize = minOf(labelSize, x.first() / 2.6f, y.first() / 1.5f)
             WEEKDAYS.forEachIndexed { col, name -> drawText(canvas, name, (x[col] + x[col + 1]) / 2f, y.first() / 2f) }
             for (month in model.monthLabels) {
+                if (month.spanWeeks == 0) continue
                 val row = month.startWeekIndex
                 drawText(canvas, MONTH_NAMES[month.month.monthValue - 1], x.first() / 2f, (y[row] + y[row + 1]) / 2f)
             }
         }
         for ((slot, cell) in cells.withIndex()) {
-            if (!cell.inYear) continue
+            if (!cell.inRange) continue
             val row = slot / HEATMAP_COLUMNS
             val col = slot % HEATMAP_COLUMNS
             tile.set(x[col], y[row], x[col + 1], y[row + 1])
@@ -230,7 +235,7 @@ private class MatrixGrid(
             fill.color = palette.levels[cell.level]
             canvas.drawRoundRect(left, top, right, bottom, radius, radius, fill)
             val highlighted = cell.startDate == selectedDate || cell.startDate == focused
-            if (highlighted || (day && cell.startDate == today)) {
+            if (highlighted || cell.contains(today)) {
                 line.color = if (highlighted) palette.selection else palette.today
                 line.strokeWidth = minOf((if (highlighted) 2f else 1f) * density, (bottom - top) / 3f, (right - left) / 3f)
                 val inset = line.strokeWidth / 2f
@@ -239,6 +244,8 @@ private class MatrixGrid(
             if (!day) {
                 text.color = palette.textOnLevel[cell.level]
                 text.textSize = minOf(labelSize, tile.width() / 3.3f, tile.height() / 3f)
+                val labelWidth = text.measureText(periodLabels[slot])
+                if (labelWidth > right - left) text.textSize *= (right - left) / labelWidth
                 val cy = tile.exactCenterY()
                 val dy = if (mode == PhotoHeatmapGranularity.MONTH) text.textSize * 0.60f else 0f
                 drawText(canvas, periodLabels[slot], tile.exactCenterX(), cy - dy)

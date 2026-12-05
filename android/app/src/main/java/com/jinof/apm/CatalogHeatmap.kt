@@ -5,7 +5,20 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-internal data class PreparedHeatmap(val initialYear: Int, val years: Map<Int, PhotoHeatmapYear>)
+internal data class PreparedHeatmap(val today: LocalDate, val byEndYear: Map<Int, PhotoHeatmapYear>) {
+    // An already-open wall filter keeps its exact dates as the anniversary boundary moves.
+    fun refresh(selection: PhotoHeatmapSelection): PhotoHeatmapSelection? {
+        val count = byEndYear.values.sumOf { model ->
+            val first = maxOf(selection.startDate, model.window.start)
+            val last = minOf(selection.endDate, model.window.endInclusive)
+            if (first > last) 0 else {
+                val base = model.gridStart.toEpochDay()
+                model.dayCells.subList((first.toEpochDay() - base).toInt(), (last.toEpochDay() - base).toInt() + 1).sumOf { it.count }
+            }
+        }
+        return selection.copy(count = count).takeIf { count > 0 }
+    }
+}
 
 /** A committed change of dated catalog membership. A date correction emits a removal and an addition. */
 private data class CaptureDateEvent(val capturedAt: Long, val delta: Int)
@@ -89,11 +102,10 @@ internal class CatalogHeatmap {
     }
 
     /** Called on the catalog worker. Page entry only reads this immutable result. */
-    fun prepare(db: SQLiteDatabase, zone: ZoneId): PreparedHeatmap {
+    fun prepare(db: SQLiteDatabase, zone: ZoneId, today: LocalDate): PreparedHeatmap {
         db.beginTransactionNonExclusive()
         val currentRevision: Long
         val days = mutableMapOf<Int, MutableMap<LocalDate, Int>>()
-        val currentYear = LocalDate.now(zone).year
         try {
             ensureZone(db, zone)
             currentRevision = db.rawQuery("SELECT revision FROM heatmap_state WHERE id = 1", null).use { c ->
@@ -101,7 +113,7 @@ internal class CatalogHeatmap {
                 c.getLong(0)
             }
             prepared?.let { cached ->
-                if (currentRevision == revision && (previousDays.isNotEmpty() || currentYear == cached.initialYear)) {
+                if (currentRevision == revision && cached.today == today) {
                     db.setTransactionSuccessful()
                     return cached
                 }
@@ -109,21 +121,21 @@ internal class CatalogHeatmap {
             db.rawQuery("SELECT day, count FROM heatmap_days", null).use { c ->
                 while (c.moveToNext()) {
                     val date = LocalDate.parse(c.getString(0))
-                    days.getOrPut(date.year) { mutableMapOf() }[date] = c.getInt(1)
+                    if (date <= today) days.getOrPut(heatmapEndYear(today, date)) { mutableMapOf() }[date] = c.getInt(1)
                 }
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
-        val first = days.keys.maxOrNull() ?: currentYear
-        val years = (days.keys + first).associateWith { year ->
+        val years = (days.keys + today.year).associateWith { year ->
+            val window = heatmapWindow(today, year)
             val counts = days[year].orEmpty()
-            prepared?.years?.get(year)?.takeIf { previousDays[year].orEmpty() == counts }
-                ?: PhotoWallOrganizer.heatmap(year, counts)
+            prepared?.byEndYear?.get(year)?.takeIf { it.window == window && previousDays[year].orEmpty() == counts }
+                ?: PhotoWallOrganizer.heatmap(window, counts)
         }
         previousDays = days
         revision = currentRevision
-        return PreparedHeatmap(first, years).also { prepared = it }
+        return PreparedHeatmap(today, years).also { prepared = it }
     }
 }

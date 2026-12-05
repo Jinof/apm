@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 import java.time.Instant
 import java.time.ZoneId
 
@@ -589,8 +590,10 @@ class ApmDatabase(
     }
 
     @Synchronized
-    internal fun preparedHeatmap(zone: ZoneId = ZoneId.systemDefault()): PreparedHeatmap =
-        heatmap.prepare(writableDatabase, zone)
+    internal fun preparedHeatmap(
+        zone: ZoneId = ZoneId.systemDefault(),
+        today: LocalDate = LocalDate.now(zone),
+    ): PreparedHeatmap = heatmap.prepare(writableDatabase, zone, today)
 
     @Synchronized
     fun galleryPhotos(): List<GalleryPhotoCard> = galleryRows(null)

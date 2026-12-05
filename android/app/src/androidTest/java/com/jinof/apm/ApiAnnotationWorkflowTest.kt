@@ -159,11 +159,7 @@ class ApiAnnotationWorkflowTest {
                 val sql = database.writableDatabase
                 sql.beginTransaction()
                 try {
-                    photo?.let { own ->
-                        listOf("annotation_selection", "photo_annotations", "photo_faces", "photo_face_index", "media_locations")
-                            .forEach { sql.delete(it, "photo_id = ?", arrayOf(own.photoId)) }
-                        sql.delete("photo_assets", "photo_id = ?", arrayOf(own.photoId))
-                    }
+                    photo?.let { database.removeTestPhoto(it.photoId, it.uri) }
                     oldSelection.forEach { (photoId, selectedAt) ->
                         sql.insertWithOnConflict("annotation_selection", null, ContentValues().apply {
                             put("photo_id", photoId)
@@ -261,11 +257,7 @@ class ApiAnnotationWorkflowTest {
             val sql = db.writableDatabase
             sql.beginTransaction()
             try {
-                for (photo in photos) {
-                    listOf("annotation_selection", "photo_annotations", "photo_faces", "photo_face_index", "media_locations")
-                        .forEach { sql.delete(it, "photo_id = ?", arrayOf(photo.photoId)) }
-                    sql.delete("photo_assets", "photo_id = ?", arrayOf(photo.photoId))
-                }
+                photos.forEach { db.removeTestPhoto(it.photoId, it.uri) }
                 sql.setTransactionSuccessful()
             } finally { sql.endTransaction() }
             db.replaceAnnotationSelection(oldSelection)
@@ -417,11 +409,7 @@ class ApiAnnotationWorkflowTest {
             scenario?.close()
             val sql = db.writableDatabase;sql.beginTransaction()
             try {
-                for (photo in photos) {
-                    listOf("annotation_selection", "photo_annotations", "photo_faces", "photo_face_index", "media_locations")
-                        .forEach { sql.delete(it, "photo_id = ?", arrayOf(photo.photoId)) }
-                    sql.delete("photo_assets", "photo_id = ?", arrayOf(photo.photoId))
-                }
+                photos.forEach { db.removeTestPhoto(it.photoId, it.uri) }
                 oldSelection.forEach { (id, at) -> sql.insertWithOnConflict("annotation_selection", null,
                     ContentValues().apply { put("photo_id", id);put("selected_at", at) }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE) }
                 sql.setTransactionSuccessful()

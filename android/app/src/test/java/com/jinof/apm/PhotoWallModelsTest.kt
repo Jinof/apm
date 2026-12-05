@@ -84,7 +84,7 @@ class PhotoWallModelsTest {
         val heatmap = PhotoWallOrganizer.heatmap(2026, photos, zoneId)
 
         assertEquals(371, heatmap.dayCells.size)
-        assertEquals(365, heatmap.dayCells.count(PhotoHeatmapDayCell::inYear))
+        assertEquals(365, heatmap.dayCells.count(PhotoHeatmapDayCell::inRange))
         assertEquals(LocalDate.of(2025, 12, 28), heatmap.dayCells.first().date)
         assertEquals(LocalDate.of(2027, 1, 2), heatmap.dayCells.last().date)
         assertEquals(53, heatmap.weekCount)
@@ -134,7 +134,7 @@ class PhotoWallModelsTest {
         assertEquals(8, heatmap.totalCount)
         val leapYear = PhotoWallOrganizer.heatmap(2028, emptyList(), zoneId)
         assertEquals(54, leapYear.weekCount)
-        assertEquals(366, leapYear.dayCells.count(PhotoHeatmapDayCell::inYear))
+        assertEquals(366, leapYear.dayCells.count(PhotoHeatmapDayCell::inRange))
     }
 
     @Test
@@ -179,21 +179,54 @@ class PhotoWallModelsTest {
     }
 
     @Test
-    fun initialYearUsesLatestRealCaptureOrProvidedCurrentYear() {
-        val fallback = 2030
+    fun rollingYearEndsOnTodayAndClipsCountsAtBothAnniversaries() {
+        // A Wednesday verifies that the remaining weekdays in the bottom row are blank.
+        val today = LocalDate.of(2026, 12, 2)
+        val first = LocalDate.of(2025, 12, 3)
+        val window = heatmapWindow(today)
+        assertEquals(first..today, window)
+        val model = PhotoWallOrganizer.heatmap(window, mapOf(
+            first.minusDays(1) to 100, first to 2, LocalDate.of(2026, 1, 1) to 1,
+            today to 3, today.plusDays(1) to 200,
+        ))
+        assertEquals(365, model.dayCells.count { it.inRange })
+        assertEquals(first, model.dayCells.first { it.inRange }.date)
+        assertEquals(today, model.dayCells.last { it.inRange }.date)
+        assertEquals(today, model.dayCells.takeLast(7)[3].date)
+        assertTrue(model.dayCells.takeLast(3).all { !it.inRange && it.count == 0 })
+        assertEquals(6, model.totalCount)
+        assertEquals(3, model.maxDayCount)
+        assertEquals(6, model.weekCells.sumOf { it.count })
+        assertEquals(6, model.monthCells.sumOf { it.count })
+        assertEquals(13, model.monthCells.size)
+        assertEquals(first, model.weekCells.first().startDate)
+        assertEquals(today, model.weekCells.last().endDate)
+        assertEquals(first, model.monthCells.first().startDate)
+        assertEquals(today, model.monthCells.last().endDate)
+        assertEquals(2, model.monthCells.first().count)
+        assertEquals(3, model.monthCells.last().count)
+        assertNull(model.selection(PhotoHeatmapGranularity.DAY, today.plusDays(1)))
+        assertEquals(model.weekCount, model.monthLabels.sumOf { it.spanWeeks })
+    }
 
-        assertEquals(
-            2026,
-            PhotoWallOrganizer.initialYear(
-                listOf(card("old", captured(2026, 7, 1, 9)), card("new", captured(2026, 8, 2, 9))),
-                zoneId,
-                fallback,
-            ),
-        )
-        assertEquals(
-            fallback,
-            PhotoWallOrganizer.initialYear(listOf(card("unknown", null)), zoneId, fallback),
-        )
+    @Test
+    fun adjacentRollingWindowsMeetAcrossLeapDayAndTheNewYear() {
+        for (today in listOf(LocalDate.of(2028, 2, 29), LocalDate.of(2029, 2, 28), LocalDate.of(2027, 1, 1))) {
+            var nextStart = today.plusDays(1)
+            for (yearsBack in 0..5) {
+                val endYear = today.year - yearsBack
+                val window = heatmapWindow(today, endYear)
+                assertEquals(nextStart.minusDays(1), window.endInclusive)
+                assertEquals(endYear, heatmapEndYear(today, window.start))
+                assertEquals(endYear, heatmapEndYear(today, window.endInclusive))
+                val empty = PhotoWallOrganizer.heatmap(window, emptyMap())
+                assertEquals(window.endInclusive, empty.dayCells.takeLast(7).last { it.inRange }.date)
+                assertEquals(0, empty.totalCount)
+                nextStart = window.start
+            }
+        }
+        assertEquals(LocalDate.of(2027, 3, 1), heatmapWindow(LocalDate.of(2028, 2, 29)).start)
+        assertEquals(LocalDate.of(2028, 2, 29), heatmapWindow(LocalDate.of(2029, 2, 28)).start)
     }
 
     private fun captured(year: Int, month: Int, day: Int, hour: Int): Long =

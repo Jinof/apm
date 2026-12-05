@@ -15,6 +15,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -49,9 +50,13 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZonedDateTime
+import java.time.YearMonth
+import java.time.DayOfWeek
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 import kotlin.math.abs
 
@@ -254,7 +259,18 @@ class PhotoWallHeatmapActivityTest {
             InstrumentationRegistry.getArguments().getString(ARGUMENT) == "true",
         )
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val photos = createHeatmapPhotos(context)
+        val today = LocalDate.now()
+        val first = today.minusYears(1).plusDays(1)
+        val gridStart = first.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+        val month = YearMonth.from(today).minusMonths(2)
+        val week = month.atDay(7).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+        val busiest = week.plusDays(2)
+        val selectedDate = week.plusDays(3)
+        val dayLabel = selectedDate.format(heatmapDayFormat)
+        val weekLabel = "${week.format(heatmapDayFormat)}–${week.plusDays(6).dayOfMonth}日"
+        val monthLabel = "${month.year}年${month.monthValue}月"
+        val slot = ChronoUnit.DAYS.between(gridStart, selectedDate).toInt()
+        val photos = createHeatmapPhotos(context, busiest)
         var scenario: ActivityScenario<MainActivity>? = null
         try {
             ApmDatabase(context).use { database -> database.upsertAccessiblePhotos(photos) }
@@ -332,61 +348,96 @@ class PhotoWallHeatmapActivityTest {
             (0..PhotoWallOrganizer.MAX_HEAT_LEVEL).forEach { level ->
                 composeRule.onNodeWithTag("heatmap_guide_level_$level").assertExists()
             }
-            composeRule.onNodeWithTag("heatmap_previous_year").performClick()
-            composeRule.onNodeWithTag("heatmap_year_label").assertTextEquals("2039年")
             InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-            assertMatrix(2039, PhotoHeatmapGranularity.DAY)
+            composeRule.onNodeWithTag("heatmap_next_year").assertIsNotEnabled()
+            composeRule.onNodeWithTag("heatmap_previous_year").performClick()
+            composeRule.onNodeWithTag("heatmap_year_label").assertTextEquals("1年前")
+            assertMatrix(today.minusYears(2).plusDays(1)..today.minusYears(1), PhotoHeatmapGranularity.DAY)
             composeRule.onNodeWithTag("heatmap_next_year").performClick()
-            composeRule.onNodeWithTag("heatmap_year_label").assertTextEquals("2040年")
-
-            assertMatrix(2040, PhotoHeatmapGranularity.DAY)
-            val august14 = LocalDate.of(2040, 8, 14).dayOfYear - 1 // January 1 was a Sunday.
-            composeRule.onNodeWithTag("heatmap_cell_$august14")
-                .assertContentDescriptionEquals("2040年8月14日，4张照片，热度4级")
-            selectMatrixCell(august14 + 1, "2040年8月15日，2张照片，热度2级", touch = true)
-            captureScreenshot("photo-wall-seven-column-day.png")
+            composeRule.onNodeWithTag("heatmap_year_label").assertTextEquals("最近一年")
+            assertMatrix(first..today, PhotoHeatmapGranularity.DAY)
+            // The full suite can leave other dated fixtures in this same year. Derive the
+            // expected levels independently from the accessible photo wall, not the heatmap.
+            val captureDates = ApmDatabase(context).use { db ->
+                db.galleryPhotos().mapNotNull { photo ->
+                    photo.dateTakenMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+                }.filter { it in first..today }
+            }
+            val byDay = captureDates.groupingBy { it }.eachCount()
+            val byWeek = captureDates.groupingBy { it.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)) }.eachCount()
+            val byMonth = captureDates.groupingBy { YearMonth.from(it) }.eachCount()
+            val daySummary = "$dayLabel · ${byDay.getValue(selectedDate)} 张照片"
+            val weekSummary = "$weekLabel · ${byWeek.getValue(week)} 张照片"
+            val monthSummary = "$monthLabel · ${byMonth.getValue(month)} 张照片"
+            val lastSlot = ChronoUnit.DAYS.between(gridStart, today).toInt()
+            val lastDescription = composeRule.onNodeWithTag("heatmap_cell_$lastSlot").fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription].single()
+            assertTrue(lastDescription.startsWith(today.format(heatmapDayFormat)) && lastDescription.endsWith("，今天"))
+            val emptyFooter = boundsOf("heatmap_selection_footer")
+            val dayGrid = boundsOf("heatmap_matrix")
+            val dayCell = boundsOf("heatmap_cell_$slot")
+            assertEquals(boundsOf("photo_heatmap_content").bottom, emptyFooter.bottom, 1f)
+            assertTrue(emptyFooter.top >= dayGrid.bottom && emptyFooter.bottom <= boundsOf("bottom_dock").top)
+            composeRule.onNodeWithTag("view_selected_photos").assertDoesNotExist()
+            captureScreenshot("heatmap-rolling-idle.png")
+            composeRule.onNodeWithTag("heatmap_cell_${slot - 1}")
+                .assertContentDescriptionEquals(expectedCell(busiest.format(heatmapDayFormat), busiest, byDay))
+            selectMatrixCell(slot, expectedCell(dayLabel, selectedDate, byDay), touch = true)
+            composeRule.onNodeWithTag("view_selected_photos").assertTextEquals("查看照片")
+            assertTrue(emptyFooter.contains(boundsOf("view_selected_photos").center))
+            assertEquals(emptyFooter, boundsOf("heatmap_selection_footer"))
+            assertEquals(dayGrid, boundsOf("heatmap_matrix"))
+            assertEquals(dayCell, boundsOf("heatmap_cell_$slot"))
+            captureScreenshot("heatmap-rolling-selected.png")
+            composeRule.onNodeWithTag("clear_photo_range").performClick()
+            composeRule.onNodeWithTag("view_selected_photos").assertDoesNotExist()
+            assertEquals(emptyFooter, boundsOf("heatmap_selection_footer"))
+            assertEquals(dayGrid, boundsOf("heatmap_matrix"))
+            selectMatrixCell(slot, expectedCell(dayLabel, selectedDate, byDay), touch = true)
             composeRule.onNodeWithTag("heatmap_matrix").performTouchInput { swipeLeft() }
             waitForSettledPage("dock_page_swipe_agent")
             composeRule.onNodeWithTag("dock_heatmap").performClick()
             waitForSettledPage("dock_page_swipe_heatmap")
             scrollUntilVisible("selected_photo_range_summary")
             displayedNodeWithTag("selected_photo_range_summary")
-                .assertTextEquals("已选 2040年8月15日 · 2 张照片")
+                .assertTextEquals("已选 $daySummary")
             composeRule.onNodeWithTag("view_selected_photos").performClick()
             waitForSettledPage("dock_page_swipe_album")
             composeRule.onNodeWithTag("photo_wall_heatmap").assertIsNotDisplayed()
             composeRule.onNodeWithTag("bottom_dock").assertExists()
             displayedNodeWithTag("selected_photo_range_summary")
-                .assertTextEquals("只看 2040年8月15日 · 2 张照片")
+                .assertTextEquals("只看 $daySummary")
 
             composeRule.onNodeWithTag("dock_heatmap").performClick()
             waitForSettledPage("dock_page_swipe_heatmap")
             composeRule.onNodeWithTag("heatmap_granularity_week").assertExists()
             composeRule.onNodeWithTag("heatmap_granularity_week")
                 .performSemanticsAction(SemanticsActions.OnClick) { it() }
-            assertMatrix(2040, PhotoHeatmapGranularity.WEEK)
-            selectMatrixCell((LocalDate.of(2040, 8, 12).dayOfYear - 1) / 7,
-                "2040年8月12日–18日，7张照片，热度4级", touch = false)
+            assertMatrix(first..today, PhotoHeatmapGranularity.WEEK)
+            selectMatrixCell(slot / 7,
+                expectedCell(weekLabel, week, byWeek), touch = false)
             captureScreenshot("photo-wall-seven-column-week.png")
             displayedNodeWithTag("selected_photo_range_summary")
-                .assertTextEquals("已选 2040年8月12日–18日 · 7 张照片")
+                .assertTextEquals("已选 $weekSummary")
             composeRule.onNodeWithTag("heatmap_granularity_month").assertExists()
             composeRule.onNodeWithTag("heatmap_granularity_month")
                 .performSemanticsAction(SemanticsActions.OnClick) { it() }
-            assertMatrix(2040, PhotoHeatmapGranularity.MONTH)
-            selectMatrixCell(7, "2040年8月，7张照片，热度4级", touch = true)
+            assertMatrix(first..today, PhotoHeatmapGranularity.MONTH)
+            selectMatrixCell(ChronoUnit.MONTHS.between(YearMonth.from(first), month).toInt(), expectedCell(monthLabel, month, byMonth), touch = true)
             captureScreenshot("photo-wall-seven-column-month.png")
             displayedNodeWithTag("selected_photo_range_summary")
-                .assertTextEquals("已选 2040年8月 · 7 张照片")
+                .assertTextEquals("已选 $monthSummary")
             composeRule.onNodeWithTag("view_selected_photos").performClick()
             waitForSettledPage("dock_page_swipe_album")
             scrollBackUntilVisible("selected_photo_range_summary")
             displayedNodeWithTag("selected_photo_range_summary")
-                .assertTextEquals("只看 2040年8月 · 7 张照片")
+                .assertTextEquals("只看 $monthSummary")
         } finally {
             scenario?.close()
-            photos.forEach { photo ->
-                context.contentResolver.delete(android.net.Uri.parse(photo.uri), null, null)
+            try {
+                ApmDatabase(context).use { db -> photos.forEach { db.removeTestPhoto(it.photoId, it.uri) } }
+            } finally {
+                photos.forEach { context.contentResolver.delete(android.net.Uri.parse(it.uri), null, null) }
             }
         }
     }
@@ -479,14 +530,26 @@ class PhotoWallHeatmapActivityTest {
         assertTrue("Expected $laterTag below $earlierTag, but $laterTop <= $earlierTop", laterTop > earlierTop)
     }
 
-    private fun assertMatrix(year: Int, mode: PhotoHeatmapGranularity) {
-        val jan1 = LocalDate.of(year, 1, 1)
-        val leading = jan1.dayOfWeek.value % 7
-        val weeks = (leading + jan1.lengthOfYear() + 6) / 7
+    private fun <K> expectedCell(label: String, key: K, counts: Map<K, Int>): String {
+        val count = counts.getValue(key)
+        val max = counts.values.max()
+        val level = (count * 4 + max - 1) / max
+        return "$label，${count}张照片，热度${level}级"
+    }
+
+    private fun boundsOf(tag: String): Rect = composeRule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
+    private fun assertMatrix(window: ClosedRange<LocalDate>, mode: PhotoHeatmapGranularity) {
+        val first = window.start
+        val last = window.endInclusive
+        val days = ChronoUnit.DAYS.between(first, last).toInt() + 1
+        val leading = first.dayOfWeek.value % 7
+        val weeks = (leading + days + 6) / 7
+        val months = ChronoUnit.MONTHS.between(YearMonth.from(first), YearMonth.from(last)).toInt() + 1
         val dates = when (mode) {
-            PhotoHeatmapGranularity.DAY -> (0 until jan1.lengthOfYear()).associate { leading + it to jan1.plusDays(it.toLong()) }
-            PhotoHeatmapGranularity.WEEK -> (0 until weeks).associateWith { maxOf(jan1, jan1.plusDays((it * 7 - leading).toLong())) }
-            PhotoHeatmapGranularity.MONTH -> (0 until 12).associateWith { jan1.plusMonths(it.toLong()) }
+            PhotoHeatmapGranularity.DAY -> (0 until days).associate { leading + it to first.plusDays(it.toLong()) }
+            PhotoHeatmapGranularity.WEEK -> (0 until weeks).associateWith { maxOf(first, first.plusDays((it * 7 - leading).toLong())) }
+            PhotoHeatmapGranularity.MONTH -> (0 until months).associateWith { maxOf(first, first.withDayOfMonth(1).plusMonths(it.toLong())) }
         }
         val matcher = SemanticsMatcher("date cells") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("heatmap_cell_") == true }
         composeRule.waitUntil(10_000) {
@@ -500,12 +563,18 @@ class PhotoWallHeatmapActivityTest {
         val collection = matrix.config[SemanticsProperties.CollectionInfo]
         assertEquals(7, collection.columnCount)
         assertEquals(dates.keys.max() / 7 + 1, collection.rowCount)
+        val lastSlot = dates.keys.max()
+        val currentWindow = last == LocalDate.now()
         val bounds = mutableMapOf<Int, Rect>()
         for ((slot, date) in dates) {
             val node = nodes.getValue(slot)
-            val prefix = if (mode == PhotoHeatmapGranularity.MONTH) "${year}年${date.monthValue}月，" else date.format(heatmapDayFormat)
+            val fullMonth = date.dayOfMonth == 1 && date.withDayOfMonth(date.lengthOfMonth()) <= last
+            val prefix = if (mode == PhotoHeatmapGranularity.MONTH && fullMonth) "${date.year}年${date.monthValue}月，" else date.format(heatmapDayFormat)
             val description = node.config[SemanticsProperties.ContentDescription].single()
             assertTrue(description, description.startsWith(prefix))
+            if (slot == lastSlot && currentWindow) {
+                assertTrue(description, description.contains(if (mode == PhotoHeatmapGranularity.DAY) "，今天" else "，含今天"))
+            }
             val item = node.config[SemanticsProperties.CollectionItemInfo]
             assertEquals(slot / 7, item.rowIndex)
             assertEquals(slot % 7, item.columnIndex)
@@ -525,6 +594,8 @@ class PhotoWallHeatmapActivityTest {
     }
 
     private fun selectMatrixCell(slot: Int, description: String, touch: Boolean) {
+        val gridBefore = boundsOf("heatmap_matrix")
+        val footerBefore = boundsOf("heatmap_selection_footer")
         val cell = composeRule.onNodeWithTag("heatmap_cell_$slot").assertContentDescriptionEquals(description)
         if (touch) {
             val matrix = composeRule.onNodeWithTag("heatmap_matrix")
@@ -534,6 +605,9 @@ class PhotoWallHeatmapActivityTest {
             cell.performSemanticsAction(SemanticsActions.OnClick) { it() }
         }
         cell.assertContentDescriptionEquals("$description，已选择").assertIsSelected()
+        assertEquals(gridBefore, boundsOf("heatmap_matrix"))
+        assertEquals(footerBefore, boundsOf("heatmap_selection_footer"))
+        assertTrue(footerBefore.contains(boundsOf("view_selected_photos").center))
     }
 
     private fun assertDockOrder(vararg tags: String) {
@@ -583,8 +657,8 @@ class PhotoWallHeatmapActivityTest {
         assertTrue("heatmap page should not expose a visible page-local scroll container: $details", unexpected.isEmpty())
     }
 
-    private fun createHeatmapPhotos(context: Context): List<ScannedPhoto> {
-        val days = listOf(14, 14, 14, 14, 15, 15, 16)
+    private fun createHeatmapPhotos(context: Context, firstDay: LocalDate): List<ScannedPhoto> {
+        val days = listOf(0, 0, 0, 0, 1, 1, 2).map { firstDay.plusDays(it.toLong()) }
         return days.mapIndexed { index, day ->
             val bitmap = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.rgb(40 + index * 20, 90 + index * 10, 150 - index * 8))
@@ -623,15 +697,10 @@ class PhotoWallHeatmapActivityTest {
                 mediaType = "image/png",
                 byteSize = bytes.size.toLong(),
                 modifiedSeconds = System.currentTimeMillis() / 1_000L,
-                dateTakenMillis = captured(day, 9 + index),
+                dateTakenMillis = day.atTime(9 + index, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
             )
         }
     }
-
-    private fun captured(day: Int, hour: Int): Long =
-        ZonedDateTime.of(2040, 8, day, hour, 0, 0, 0, ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
 
     private fun captureScreenshot(fileName: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

@@ -22,6 +22,7 @@ class CatalogHeatmapTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val name = "heatmap-${UUID.randomUUID()}.sqlite3"
     private val day = LocalDate.of(2026, 8, 1)
+    private val asOf = LocalDate.of(2028, 12, 31)
     private val zone = ZoneId.systemDefault()
 
     @After fun cleanup() { context.deleteDatabase(name) }
@@ -37,30 +38,30 @@ class CatalogHeatmapTest {
             val b = photo(2, day.plusDays(1))
             val c = photo(3, day.plusYears(1))
             db.upsertAccessiblePhotos(listOf(a, b))
-            val first = db.preparedHeatmap()
+            val first = db.preparedHeatmap(zone, asOf)
             db.replaceAnnotationSelection(listOf(b.photoId))
             db.upsertAccessiblePhotos(listOf(b, b, photo(4, null)))
-            assertSame(first, db.preparedHeatmap())
+            assertSame(first, db.preparedHeatmap(zone, asOf))
             db.upsertAccessiblePhotos(listOf(b, c))
-            val added = db.preparedHeatmap()
-            assertSame(first.years[2026], added.years[2026])
-            assertEquals(1, added.years.getValue(2027).totalCount)
+            val added = db.preparedHeatmap(zone, asOf)
+            assertSame(first.byEndYear[2026], added.byEndYear[2026])
+            assertEquals(1, added.byEndYear.getValue(2027).totalCount)
             val alias = a.copy(uri = "content://z-alternate/1", dateTakenMillis = b.dateTakenMillis)
             db.upsertAccessiblePhotos(listOf(alias))
-            assertSame(added, db.preparedHeatmap())
+            assertSame(added, db.preparedHeatmap(zone, asOf))
             db.upsertAccessiblePhotos(emptyList(), listOf(a.uri))
-            val moved = db.preparedHeatmap().years.getValue(2026)
+            val moved = db.preparedHeatmap(zone, asOf).byEndYear.getValue(2026)
             assertNull(moved.selection(PhotoHeatmapGranularity.DAY, day))
             assertEquals(2, moved.selection(PhotoHeatmapGranularity.DAY, day.plusDays(1))?.count)
             db.upsertAccessiblePhotos(emptyList(), listOf(alias.uri, alias.uri))
-            assertEquals(1, db.preparedHeatmap().years.getValue(2026).totalCount)
+            assertEquals(1, db.preparedHeatmap(zone, asOf).byEndYear.getValue(2026).totalCount)
             // Same URI now contains a different content id, with no known capture time.
             val oldAndNew = db.upsertAccessiblePhotos(listOf(b.copy(photoId = "f".repeat(64), dateTakenMillis = null)))
             assertEquals(setOf(b.photoId, "f".repeat(64)), oldAndNew)
-            assertFalse(db.preparedHeatmap().years.containsKey(2026))
+            assertFalse(db.preparedHeatmap(zone, asOf).byEndYear.containsKey(2026))
             assertEquals(listOf("f".repeat(64)), db.galleryPhotos(oldAndNew).map { it.photoId })
             db.replaceVisibleSnapshot(emptyList())
-            assertEquals(0, db.preparedHeatmap().years.values.sumOf { it.totalCount })
+            assertEquals(0, db.preparedHeatmap(zone, asOf).byEndYear.values.sumOf { it.totalCount })
         }
     }
 
@@ -73,12 +74,34 @@ class CatalogHeatmapTest {
             sql.version = 8
         }
         ApmDatabase(context, name).use { db ->
-            val utc = db.preparedHeatmap(ZoneId.of("UTC"))
-            assertEquals(1, utc.years.getValue(2026).selection(PhotoHeatmapGranularity.DAY, LocalDate.of(2026, 1, 1))?.count)
-            val la = db.preparedHeatmap(ZoneId.of("America/Los_Angeles"))
-            assertEquals(2025, la.initialYear)
-            assertEquals(1, la.years.getValue(2025).selection(PhotoHeatmapGranularity.MONTH, LocalDate.of(2025, 12, 1))?.count)
+            val utc = db.preparedHeatmap(ZoneId.of("UTC"), asOf)
+            assertEquals(1, utc.byEndYear.getValue(2026).selection(PhotoHeatmapGranularity.DAY, LocalDate.of(2026, 1, 1))?.count)
+            val la = db.preparedHeatmap(ZoneId.of("America/Los_Angeles"), asOf)
+            assertEquals(asOf, la.today)
+            assertEquals(1, la.byEndYear.getValue(2025).selection(PhotoHeatmapGranularity.MONTH, LocalDate.of(2025, 12, 1))?.count)
             assertEquals(a.photoId, db.galleryPhotos().single().photoId)
+        }
+    }
+
+    @Test fun midnightSlidesThePreparedWindowEvenWithoutPhotoEvents() {
+        val today = LocalDate.of(2026, 12, 5)
+        val oldest = LocalDate.of(2025, 12, 6)
+        ApmDatabase(context, name).use { db ->
+            db.upsertAccessiblePhotos(listOf(photo(1, oldest), photo(2, today), photo(3, today.plusDays(1))))
+            val first = db.preparedHeatmap(zone, today)
+            val latest = first.byEndYear.getValue(today.year)
+            assertEquals(2, latest.totalCount)
+            val selection = checkNotNull(latest.selection(PhotoHeatmapGranularity.MONTH, oldest))
+            assertEquals(1, first.refresh(selection)?.count)
+            assertSame(first, db.preparedHeatmap(zone, today))
+
+            val next = db.preparedHeatmap(zone, today.plusDays(1))
+            val current = next.byEndYear.getValue(today.year)
+            assertEquals(2, current.totalCount)
+            assertEquals(today.plusDays(1), current.window.endInclusive)
+            assertNull(current.selection(PhotoHeatmapGranularity.DAY, oldest))
+            assertEquals(1, next.byEndYear.getValue(today.year - 1).selection(PhotoHeatmapGranularity.DAY, oldest)?.count)
+            assertEquals(selection, next.refresh(selection))
         }
     }
 
@@ -90,10 +113,10 @@ class CatalogHeatmapTest {
                 BEGIN SELECT RAISE(ABORT, 'injected failure'); END""")
             assertThrows(SQLiteException::class.java) { db.upsertAccessiblePhotos(listOf(photo(2, day))) }
             assertEquals(1, db.galleryPhotos().size)
-            assertEquals(1, db.preparedHeatmap().years.getValue(day.year).totalCount)
+            assertEquals(1, db.preparedHeatmap(zone, asOf).byEndYear.getValue(day.year).totalCount)
             sql.execSQL("DROP TRIGGER fail_counter")
             repeat(2) { db.upsertAccessiblePhotos(listOf(photo(2, day))) }
-            assertEquals(2, db.preparedHeatmap().years.getValue(day.year).totalCount)
+            assertEquals(2, db.preparedHeatmap(zone, asOf).byEndYear.getValue(day.year).totalCount)
         }
     }
 
@@ -124,14 +147,14 @@ class CatalogHeatmapTest {
                     assertTrue(report.scan.errors.toString(), report.scan.errors.isEmpty())
                 }
                 assertNotNull("The provider should report the fixture's dated, offset-aware EXIF", db.galleryPhotos().single().dateTakenMillis)
-                assertEquals(1, db.preparedHeatmap().years.values.sumOf { it.totalCount })
+                assertEquals(1, db.preparedHeatmap(zone, asOf).byEndYear.values.sumOf { it.totalCount })
                 assertTrue(scanner.reconcilePickerAccess().isEmpty())
             } finally {
                 context.contentResolver.delete(uri, null, null)
             }
             assertEquals(1, scanner.reconcilePickerAccess().size)
             assertTrue(db.galleryPhotos().isEmpty())
-            assertEquals(0, db.preparedHeatmap().years.values.sumOf { it.totalCount })
+            assertEquals(0, db.preparedHeatmap(zone, asOf).byEndYear.values.sumOf { it.totalCount })
         }
     }
 }

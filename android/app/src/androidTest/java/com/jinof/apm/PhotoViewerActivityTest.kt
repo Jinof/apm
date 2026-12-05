@@ -125,17 +125,7 @@ class PhotoViewerActivityTest {
             scenario?.close()
             try {
                 ApmDatabase(context).use { database ->
-                    val sql = database.writableDatabase
-                    sql.beginTransaction()
-                    try {
-                        photos.forEach { photo ->
-                            sql.delete("media_locations", "photo_id = ? AND uri = ?", arrayOf(photo.photoId, photo.uri))
-                            sql.delete("photo_assets", "photo_id = ?", arrayOf(photo.photoId))
-                        }
-                        sql.setTransactionSuccessful()
-                    } finally {
-                        sql.endTransaction()
-                    }
+                    photos.forEach { database.removeTestPhoto(it.photoId, it.uri) }
                 }
             } finally {
                 photos.forEach { photo -> context.contentResolver.delete(android.net.Uri.parse(photo.uri), null, null) }

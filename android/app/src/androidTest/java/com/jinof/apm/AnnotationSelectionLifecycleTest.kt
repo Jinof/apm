@@ -182,9 +182,7 @@ class AnnotationSelectionLifecycleTest {
         ApmDatabase(context).use { db ->
             db.upsertAccessiblePhotos(listOf(photo))
             try { block(db, photo) } finally {
-                listOf("annotation_selection", "media_locations", "photo_assets").forEach {
-                    db.writableDatabase.delete(it, "photo_id = ?", arrayOf(photo.photoId))
-                }
+                db.removeTestPhoto(photo.photoId, photo.uri)
                 resolver.delete(uri, null, null)
             }
         }

@@ -34,9 +34,7 @@ class AnnotationSelectionRestartProbe {
                 assertEquals(0, db.annotationSelectionCount())
                 assertTrue(db.galleryPhotos().any { it.photoId == id })
                 assertEquals(9, db.readableDatabase.version)
-                listOf("annotation_selection", "media_locations", "photo_assets").forEach {
-                    db.writableDatabase.delete(it, "photo_id = ?", arrayOf(id))
-                }
+                db.removeTestPhoto(id, "content://apm.test/$id")
                 check(fixture.delete())
             }
         }

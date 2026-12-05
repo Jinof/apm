@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var startup: AppStartup
     private var selectedPhotoRange by mutableStateOf<PhotoHeatmapSelection?>(null)
     private var requestedDockDestination by mutableStateOf(DockDestination.ALBUM)
-    private lateinit var zoneReceiver: BroadcastReceiver
+    private lateinit var calendarReceiver: BroadcastReceiver
     private var firstResume = true
     private var pickingPhotos = false
     // Owned by the serial catalog worker.
@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        zoneReceiver = observeHeatmapTimeZone { refreshLibraryState(checkAccess = false) }
+        calendarReceiver = observeHeatmapCalendar { refreshLibraryState(checkAccess = false) }
         refreshLibraryState()
     }
 
@@ -275,7 +275,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(zoneReceiver)
+        unregisterReceiver(calendarReceiver)
         if (!isChangingConfigurations) selectionSession.closeSession()
         agentController.close()
         synchronized(annotationLifetime) {
@@ -574,7 +574,7 @@ class MainActivity : ComponentActivity() {
             if (isDestroyed || isFinishing) return@runOnUiThread
             if (completionMessage != null) busy.set(false)
             heatmap = prepared
-            selectedPhotoRange = selectedPhotoRange?.let { prepared.years[it.startDate.year]?.selection(it.granularity, it.startDate) }
+            selectedPhotoRange = selectedPhotoRange?.let(prepared::refresh)
             val current = uiState
             val activeQuery = current.activeSearchQuery?.takeIf { availability.enabled }
             uiState = current.copy(
