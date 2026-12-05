@@ -122,8 +122,8 @@ private fun AccessibleMatrixRows(
                 content = {
                     for (col in 0 until HEATMAP_COLUMNS) {
                         val slot = row * HEATMAP_COLUMNS + col
-                        val cell = grid.cells.getOrNull(slot)
-                        if (cell == null || !cell.inRange) Spacer(Modifier) else {
+                        val cell = grid.cellInRange(slot)
+                        if (cell == null) Spacer(Modifier) else {
                             val isSelected = selectedDate == cell.startDate
                             val range = remember(mode, cell) { PhotoHeatmapSelection(mode, cell.startDate, cell.endDate, cell.count) }
                             val description = remember(cell, mode, isSelected, today) {
@@ -176,7 +176,7 @@ private class MatrixGrid(
     private val density: Float,
     private val labelSize: Float,
 ) {
-    val cells = model.cells(mode)
+    private val cells = model.cells(mode)
     val rows = (cells.size + HEATMAP_COLUMNS - 1) / HEATMAP_COLUMNS
     val x = IntArray(HEATMAP_COLUMNS + 1)
     val y = IntArray(rows + 1)
@@ -203,10 +203,12 @@ private class MatrixGrid(
         for (i in y.indices) y[i] = top + (height - top) * i / rows
     }
 
+    fun cellInRange(slot: Int): PhotoHeatmapCell? = cells.getOrNull(slot)?.takeIf { it.inRange }
+
     fun cellAt(px: Float, py: Float): PhotoHeatmapCell? {
         if (px < x.first() || py < y.first() || px >= x.last() || py >= y.last()) return null
         val slot = y.indexOfLast { it <= py } * HEATMAP_COLUMNS + x.indexOfLast { it <= px }
-        return cells.getOrNull(slot)?.takeIf { it.inRange && it.count > 0 }
+        return cellInRange(slot)?.takeIf { it.count > 0 }
     }
 
     fun draw(canvas: Canvas, palette: HeatmapMatrixPalette, selectedDate: LocalDate?, today: LocalDate, focused: LocalDate?) {
@@ -220,8 +222,8 @@ private class MatrixGrid(
                 drawText(canvas, MONTH_NAMES[month.month.monthValue - 1], x.first() / 2f, (y[row] + y[row + 1]) / 2f)
             }
         }
-        for ((slot, cell) in cells.withIndex()) {
-            if (!cell.inRange) continue
+        for (slot in 0 until rows * HEATMAP_COLUMNS) {
+            val cell = cellInRange(slot)
             val row = slot / HEATMAP_COLUMNS
             val col = slot % HEATMAP_COLUMNS
             tile.set(x[col], y[row], x[col + 1], y[row + 1])
@@ -232,8 +234,9 @@ private class MatrixGrid(
             val top = tile.top + gap
             val right = tile.right - gap
             val bottom = tile.bottom - gap
-            fill.color = palette.levels[cell.level]
+            fill.color = palette.levels[cell?.level ?: 0]
             canvas.drawRoundRect(left, top, right, bottom, radius, radius, fill)
+            if (cell == null) continue
             val highlighted = cell.startDate == selectedDate || cell.startDate == focused
             if (highlighted || cell.contains(today)) {
                 line.color = if (highlighted) palette.selection else palette.today

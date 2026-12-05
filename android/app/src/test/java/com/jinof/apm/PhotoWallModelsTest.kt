@@ -180,7 +180,7 @@ class PhotoWallModelsTest {
 
     @Test
     fun rollingYearEndsOnTodayAndClipsCountsAtBothAnniversaries() {
-        // A Wednesday verifies that the remaining weekdays in the bottom row are blank.
+        // A Wednesday leaves three painted padding slots after the final valid date.
         val today = LocalDate.of(2026, 12, 2)
         val first = LocalDate.of(2025, 12, 3)
         val window = heatmapWindow(today)

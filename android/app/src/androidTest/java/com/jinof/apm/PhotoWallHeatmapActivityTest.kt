@@ -10,7 +10,10 @@ import android.provider.MediaStore
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -566,12 +569,14 @@ class PhotoWallHeatmapActivityTest {
         val lastSlot = dates.keys.max()
         val currentWindow = last == LocalDate.now()
         val bounds = mutableMapOf<Int, Rect>()
+        val levels = IntArray(collection.rowCount * 7)
         for ((slot, date) in dates) {
             val node = nodes.getValue(slot)
             val fullMonth = date.dayOfMonth == 1 && date.withDayOfMonth(date.lengthOfMonth()) <= last
             val prefix = if (mode == PhotoHeatmapGranularity.MONTH && fullMonth) "${date.year}年${date.monthValue}月，" else date.format(heatmapDayFormat)
             val description = node.config[SemanticsProperties.ContentDescription].single()
             assertTrue(description, description.startsWith(prefix))
+            levels[slot] = description.substringAfter("热度").substringBefore("级").toInt()
             if (slot == lastSlot && currentWindow) {
                 assertTrue(description, description.contains(if (mode == PhotoHeatmapGranularity.DAY) "，今天" else "，含今天"))
             }
@@ -591,6 +596,42 @@ class PhotoWallHeatmapActivityTest {
             }
             bounds[slot] = rect
         }
+        assertPaintedRows(bounds, levels)
+    }
+
+    private fun assertPaintedRows(dated: Map<Int, Rect>, levels: IntArray) {
+        val root = composeRule.onRoot()
+        val origin = root.fetchSemanticsNode().boundsInRoot.topLeft
+        val image = root.captureToImage().toPixelMap()
+        fun pixel(point: Offset) = image[(point.x - origin.x).toInt(), (point.y - origin.y).toInt()]
+        val palette = (0..4).map { pixel(boundsOf("heatmap_guide_level_$it").center) }
+        val matrix = composeRule.onNodeWithTag("heatmap_matrix")
+        val matrixOrigin = matrix.fetchSemanticsNode().boundsInRoot.topLeft
+        val columns = List(7) { col -> dated.entries.first { it.key % 7 == col }.value }
+        val rows = List(levels.size / 7) { row -> dated.entries.first { it.key / 7 == row }.value }
+        val sampleColumns = listOf(0.2f, 0.5f, 0.8f)
+        val padding = mutableListOf<Offset>()
+        for (slot in levels.indices) {
+            val row = rows[slot / 7]
+            val col = columns[slot % 7]
+            val rect = Rect(col.left, row.top, col.right, row.bottom)
+            val expected = palette[levels[slot]]
+            val isPadding = slot !in dated
+            val top = (rect.top + rect.height * 0.25f - origin.y).toInt()
+            val bottom = (rect.top + rect.height * 0.75f - origin.y).toInt()
+            for (fraction in sampleColumns) {
+                val x = (rect.left + fraction * rect.width - origin.x).toInt()
+                // Text and the today outline may cover part of a real cell. Padding is solid.
+                val painted = if (isPadding) (top..bottom).all { image[x, it] == expected }
+                    else (top..bottom).any { image[x, it] == expected }
+                assertTrue("Incomplete painted tile at row ${slot / 7}, column ${slot % 7}", painted)
+            }
+            assertTrue("Missing column gutter at slot $slot", pixel(Offset(rect.left, rect.center.y)) !in palette)
+            assertTrue("Missing row gutter at slot $slot", pixel(Offset(rect.center.x, rect.top)) !in palette)
+            if (isPadding) padding += rect.center - matrixOrigin
+        }
+        matrix.performTouchInput { padding.forEach { click(it) } }
+        composeRule.onNodeWithTag("view_selected_photos").assertDoesNotExist()
     }
 
     private fun selectMatrixCell(slot: Int, description: String, touch: Boolean) {
