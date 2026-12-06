@@ -10,11 +10,13 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 
 ## Android
 
-要求 Android 10（API 29）及以上。系统浅色和深色模式下，页面均为白底深色文字。启动时加载环随“让照片，说出自己的故事”出现，照片墙就绪后启动屏淡出。
+要求 Android 10（API 29）及以上。系统浅色和深色模式下，页面均为白底深色文字。桌面和启动页使用白底黑字 APM 图标。启动时加载环随“让照片，说出自己的故事”出现，照片墙就绪后启动屏淡出。
 
-相册首行左对齐显示照片总数，第二行显示最早至最晚拍摄日期及包含首尾的天数。已标注的照片右下角显示带白边的深灰实心点，点标记可查看详情。向下浏览时，页头滚出后会悬浮显示屏内第一张照片的日期。每行五个方框在滑动时先就位，停稳后补齐缩略图。点相册右侧的放大镜打开「搜索照片」。默认按关键词查本地标注，也可以点「全部标签」按照片数浏览并搜索标签。打开标题右侧的「Agent 搜索」，在同一输入框描述要找的照片，点放大镜或键盘搜索键后，当前获准使用的 API 会规划搜索词，再在本机查找匹配照片。两种模式共用结果列表，点照片查看原图。
+相册首行左对齐显示照片总数，第二行显示最早至最晚拍摄日期及包含首尾的天数。已标注的照片右下角显示带白边的绿色实心点，点标记可查看详情。向下浏览时，页头滚出后会悬浮显示屏内第一张照片的日期。每行五个方框在滑动时先就位，停稳后补齐缩略图。点相册右侧的放大镜打开「搜索照片」。默认按关键词查本地标注，也可以点「全部标签」按照片数浏览并搜索标签。打开标题右侧的「Agent 搜索」，在同一输入框描述要找的照片，点放大镜或键盘搜索键后，当前获准使用的 API 会规划搜索词，再在本机查找匹配照片。两种模式共用结果列表，点照片查看原图。
 
-首次使用可在底部 Agent 点「选择照片」授权。选图下方提供「标注所选」「开始全量标注」及任务进度。
+热力图在白底上用浅灰表示空格，用从浅到深的四档绿色表示照片越来越多。日、周、月视图共用同一图例。
+
+首次使用可在底部 Agent 点「选择照片」授权。下方依次是「标注所选」「开始全量标注」和任务进度。三个按钮的图标沿左侧对齐，文字在图标右侧。
 
 从 Agent 标题右侧打开「设置」。点「新增 API」或已有条目右侧的「编辑」，进入直角 Provider 表单。配置说明和推荐模型直接显示在白底上。
 
@@ -71,11 +73,11 @@ make check PROMISE_CLI=/path/to/promise-cli
 
 `android-check` 使用全新的 `/private/tmp/apm-build-<UUID>` 目录，执行 JVM 测试、lint、主 APK 和测试 APK 构建，并检查 APK 不包含模型权重或推理运行库。可指定尚不存在的 `APM_BUILD_DIR=/private/tmp/<unique-name>`。仪器测试仅在模拟器上运行，使用本地 mock API。
 
-Android 版本为 **0.11.0（27）**。仓库唯一交付 APK 仍为 `android/APM-0.0.2-debug.apk`，文件名按 [AGENTS.md](../AGENTS.md) 保持不变，通过验证后才更新。真实手机只对已安装的 `com.jinof.apm` 执行 `adb install -r` 保留数据更新，安装前后核对版本与数据库。
+Android 版本为 **0.12.0（28）**。仓库唯一交付 APK 仍为 `android/APM-0.0.2-debug.apk`，文件名按 [AGENTS.md](../AGENTS.md) 保持不变，通过验证后才更新。真实手机只对已安装的 `com.jinof.apm` 执行 `adb install -r` 保留数据更新，安装前后核对版本与数据库。
 
 已发布版本的下载与变更见 [0.2.0 发布说明](release-0.2.0.md) 和 [GitHub Release](https://github.com/Jinof/apm/releases/tag/v0.2.0)。此前版本见 [0.1.0 发布说明](release-0.1.0.md)、[0.0.8 发布说明](release-0.0.8.md) 和 [0.0.6 发布说明](release-0.0.6.md)。
 
-本版检查结果见 [0.11.0 验收记录](roadmap-0.11.0-validation.md)。此前版本见 [0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
+本版检查结果见 [0.12.0 验收记录](roadmap-0.12.0-validation.md)。此前版本见 [0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
 
 [返回项目首页](../README.md)
 

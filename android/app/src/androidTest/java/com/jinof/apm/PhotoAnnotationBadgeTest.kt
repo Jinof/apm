@@ -19,7 +19,7 @@ import org.junit.Test
 class PhotoAnnotationBadgeTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun storedAnnotationShowsCharcoalBottomRightBadgeInWallAndSearchAndKeepsPhotoClickable() {
+    @Test fun storedAnnotationShowsGreenBottomRightBadgeInWallAndSearchAndKeepsPhotoClickable() {
         val annotation = PhotoAnnotation("一张已标注照片", emptyList(), "", PhotoFacets(
             "室内", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
         ))
@@ -58,7 +58,10 @@ class PhotoAnnotationBadgeTest {
             assertTrue(image.right - bounds.right in 0f..bounds.width && image.bottom - bounds.bottom in 0f..bounds.height)
             val pixels = dot.captureToImage().toPixelMap()
             val ink = pixels[pixels.width / 2, pixels.height / 2]
-            assertTrue(ink.red == ink.green && ink.red == ink.blue && ink.red < 0.25f)
+            assertTrue("The saved dot must be green", ink.green > ink.red + 0.2f && ink.green > ink.blue + 0.2f)
+            assertTrue("The dot must have a white rim", (0 until pixels.height / 4).any { y ->
+                pixels[pixels.width / 2, y] == androidx.compose.ui.graphics.Color.White
+            })
             for (y in pixels.height / 4 until pixels.height * 3 / 4) for (x in pixels.width / 4 until pixels.width * 3 / 4) {
                 assertEquals("The center of the annotation dot must be solid", ink, pixels[x, y])
             }

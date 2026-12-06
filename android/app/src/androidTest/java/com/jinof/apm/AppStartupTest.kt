@@ -1,10 +1,13 @@
 package com.jinof.apm
 
 import android.animation.ValueAnimator
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Animatable
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -15,16 +18,51 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.children
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 class AppStartupTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun launcherAndStartupUseTheSameBlackWordmarkOnWhite() {
+        val activity = rule.activity
+        val launcher = activity.packageManager.getApplicationIcon(activity.packageName).toBitmap(192, 192)
+        val startup = rule.runOnUiThread {
+            val layout = activity.layoutInflater.inflate(R.layout.app_startup, null) as ViewGroup
+            layout.children.filterIsInstance<ImageView>().single().drawable.toBitmap(192, 192)
+        }
+        val icons = mapOf("launcher" to launcher, "startup" to startup)
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { directory ->
+            icons.forEach { (name, bitmap) ->
+                File(directory, "apm-icon-$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        for ((name, bitmap) in icons) {
+            assertEquals("$name white background", Color.WHITE, bitmap.getPixel(bitmap.width / 2, bitmap.height / 4))
+            val inkColumns = (0 until bitmap.width).filter { x ->
+                var hasInk = false
+                for (y in 0 until bitmap.height) {
+                    val pixel = bitmap.getPixel(x, y)
+                    assertTrue("$name has an unexpected hue at ($x, $y)",
+                        Color.red(pixel) == Color.green(pixel) && Color.green(pixel) == Color.blue(pixel))
+                    if (pixel == Color.BLACK) hasInk = true
+                }
+                hasInk
+            }
+            assertTrue("$name must contain solid black lettering", inkColumns.isNotEmpty())
+            assertEquals("$name must show three separate letters", 2,
+                inkColumns.zipWithNext().count { (left, right) -> right > left + 1 })
+        }
+    }
 
     @Test fun indicatorRunsUntilTheFirstPageIsLaidOutAndThenFadesAutomatically() {
         val activity = rule.activity

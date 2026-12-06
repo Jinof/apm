@@ -1075,7 +1075,7 @@ private fun Thumbnail(
                 .testTag("photo_annotation_badge")) {
                 Box(Modifier.fillMaxSize().padding(3.dp), contentAlignment = AbsoluteAlignment.BottomRight) {
                     Spacer(Modifier.size(if (compact) 11.dp else 13.dp)
-                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .background(Color(0xFF1A7F37), CircleShape)
                         .border(1.dp, Color.White, CircleShape)
                         .testTag("photo_annotation_dot"))
                 }

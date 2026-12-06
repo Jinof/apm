@@ -110,9 +110,10 @@ class AlbumSearchLayoutTest {
 
     @Test fun agentPageContainsAnnotationAndSettings() {
         var settingsOpened = false
+        var direction by mutableStateOf(LayoutDirection.Rtl)
         rule.setContent {
             ApmTheme {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
                     AgentScreen(GalleryUiState(), {}, {}, {}, onSettings = { settingsOpened = true })
                 }
             }
@@ -123,8 +124,22 @@ class AlbumSearchLayoutTest {
         assertTrue(action.left > title.right && action.center.y in title.top..title.bottom)
         settings.performClick()
         rule.runOnIdle { assertTrue(settingsOpened) }
-        rule.onNodeWithTag("annotate_selected").assertIsDisplayed()
-        rule.onNodeWithTag("annotate_all").assertIsDisplayed()
+        rule.onNodeWithTag("annotate_selected").assertIsNotEnabled()
+        val labels = mapOf("select_annotation_photos" to "选择照片", "annotate_selected" to "标注所选 (0)", "annotate_all" to "开始全量标注")
+        for (layoutDirection in listOf(LayoutDirection.Rtl, LayoutDirection.Ltr)) {
+            rule.runOnIdle { direction = layoutDirection }
+            val first = rule.onNodeWithTag("select_annotation_photos").getUnclippedBoundsInRoot()
+            for ((tag, label) in labels) {
+                val button = rule.onNodeWithTag(tag).assertIsDisplayed().assertHasClickAction().getUnclippedBoundsInRoot()
+                val icon = rule.onNode(hasTestTag("annotation_action_icon") and hasAnyAncestor(hasTestTag(tag)),
+                    useUnmergedTree = true).getUnclippedBoundsInRoot()
+                val text = rule.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertEquals(first.left, button.left)
+                assertEquals(first.right, button.right)
+                assertEquals("Left icon inset for $tag", 16f, (icon.left - button.left).value, 0.5f)
+                assertEquals("Icon to text gap for $tag", 8f, (text.left - icon.right).value, 0.5f)
+            }
+        }
         rule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         rule.onNodeWithTag("album_agent_search_switch").assertDoesNotExist()
     }

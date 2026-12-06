@@ -459,7 +459,7 @@ private fun GitHubHeatmapGuide() {
 }
 
 private val heatmapColors = listOf(
-    Color(0xFFF0F0F0), Color(0xFFCACACA), Color(0xFF969696), Color(0xFF656565), Color(0xFF303030),
+    Color(0xFFF0F0F0), Color(0xFF9BE9A8), Color(0xFF40C463), Color(0xFF30A14E), Color(0xFF216E39),
 )
 
 private fun heatmapUnitLabel(granularity: PhotoHeatmapGranularity): String = when (granularity) {

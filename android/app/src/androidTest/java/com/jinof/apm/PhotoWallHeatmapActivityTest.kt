@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -346,6 +348,7 @@ class PhotoWallHeatmapActivityTest {
             composeRule.onNodeWithTag("agent_title").assertTextEquals("Agent")
             assertVerticallyOrdered("select_annotation_photos", "annotate_selected")
             assertVerticallyOrdered("annotate_selected", "annotate_all")
+            composeRule.onRoot().saveRoadmapScreenshot("agent-annotation-actions.png")
             composeRule.onNodeWithTag("dock_album").performClick()
             waitForSettledPage("dock_page_swipe_album")
             composeRule.onNodeWithTag("bottom_dock").assertExists()
@@ -676,9 +679,14 @@ class PhotoWallHeatmapActivityTest {
         val image = root.captureToImage().toPixelMap()
         fun pixel(point: Offset) = image[(point.x - origin.x).toInt(), (point.y - origin.y).toInt()]
         val palette = (0..4).map { pixel(boundsOf("heatmap_guide_level_$it").center) }
-        assertTrue("Every intensity is neutral", palette.all { it.red == it.green && it.green == it.blue })
+        assertEquals("White chart background", Color.WHITE, pixel(boundsOf("heatmap_selection_footer").center).toArgb())
+        val empty = palette.first()
+        assertTrue("Empty tiles must be light gray", empty.red == empty.green && empty.green == empty.blue && empty.red > 0.85f)
+        assertTrue("Non-empty periods must be green", palette.drop(1).all {
+            it.green > it.red + 0.1f && it.green > it.blue + 0.1f
+        })
         assertTrue("Each higher heat level is visibly darker", palette.zipWithNext().all { (low, high) ->
-            low.red - high.red > 0.08f
+            low.luminance() - high.luminance() > 0.08f
         })
         val matrix = composeRule.onNodeWithTag("heatmap_matrix")
         val matrixOrigin = matrix.fetchSemanticsNode().boundsInRoot.topLeft

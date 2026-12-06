@@ -2,6 +2,8 @@ package com.jinof.apm
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,8 +24,13 @@ internal fun AnnotationTaskCard(task: AnnotationTaskProgress?, busy: Boolean, on
     }
     Column(Modifier.fillMaxWidth().testTag("annotation_task_card"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider()
-        FilledTonalButton(onClick = onStart, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().testTag("annotate_all")) { Text("开始全量标注") }
+        AnnotationActionButton(
+            label = "开始全量标注",
+            icon = Icons.Outlined.PhotoLibrary,
+            onClick = onStart,
+            enabled = !busy,
+            modifier = Modifier.testTag("annotate_all"),
+        )
         if (task == null) {
             Text("处理全部已授权照片，跳过已有当前模型标注的图片。", style = MaterialTheme.typography.bodyMedium)
         } else {
