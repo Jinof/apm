@@ -3,6 +3,11 @@ package com.jinof.apm
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
@@ -162,7 +167,15 @@ class ApiConnectionSettingsTest {
                     assertEquals(8, profile.config.mergeCount)
                     assertEquals(homeConfig, store.load())
                     assertEquals(0, home.requests.size + away.requests.size)
-                    reveal("activate_profile_${profile.id}").performClick()
+                    val homeSwitch = reveal("activate_profile_default")
+                    val awaySwitch = reveal("activate_profile_${profile.id}")
+                    val switchRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)
+                    homeSwitch.assert(switchRole).assertIsOn().assertIsNotEnabled()
+                    awaySwitch.assert(switchRole).assertIsOff().assertIsEnabled()
+                        .assertContentDescriptionEquals("启用配置 外出").performClick()
+                    homeSwitch.assertIsOff().assertIsEnabled()
+                    awaySwitch.assertIsOn().assertIsNotEnabled()
+                    assertEquals(0, home.requests.size + away.requests.size)
                     assertEquals(profile.config, SettingsStore(context).load())
                     reveal("active_api_profile").assertTextEquals("当前使用：外出")
                     rule.onRoot().saveRoadmapScreenshot("api-profiles.png")
@@ -219,6 +232,12 @@ class ApiConnectionSettingsTest {
             assertFalse(store.load().allowRemote)
             assertEquals("away", store.load().modelName)
             assertEquals(saved, store.loadProfiles().profiles.single { it.id == "default" }.config)
+        }
+        launchSettings().use { scenario ->
+            awaitStartup(scenario)
+            reveal("activate_profile_away").assertIsOn().assertIsNotEnabled()
+            reveal("activate_profile_default").assertIsOff().assertIsEnabled()
+            rule.onRoot().saveRoadmapScreenshot("api-activation-switches.png")
             reveal("activate_profile_default").performClick()
             assertEquals(saved, store.load())
             reveal("edit_profile_default").performClick()
@@ -312,11 +331,7 @@ class ApiConnectionSettingsTest {
                 val profile = store.loadProfiles().profiles.single { it.name == "Vision Provider" }
                 assertEquals(draft, profile.config)
                 reveal("edit_profile_${profile.id}").performClick()
-                rule.waitUntil(5_000) {
-                    var ready = false
-                    activity.onActivity { ready = it.findViewById<android.view.View>(R.id.startup_loading) == null }
-                    ready
-                }
+                awaitStartup(activity)
                 rule.onRoot().saveRoadmapScreenshot("provider-card.png")
                 reveal("model_input").assertTextContains("vision-b")
                 reveal("choose_model").performClick()
@@ -349,25 +364,41 @@ class ApiConnectionSettingsTest {
         }
     }
 
+    @Test fun addApiShowsARoundedOutlineOverTheParentColor() {
+        val backdrop = Color(0xFFFFE5CC)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { host ->
+                host.setContent {
+                    ApmTheme {
+                        MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(background = backdrop)) {
+                            ModelSettingsScreen(isActive = true, onBackToAgent = {})
+                        }
+                    }
+                }
+            }
+            val add = reveal("add_api_profile").assertIsDisplayed().assertHasClickAction()
+            val pixels = add.captureToImage().toPixelMap()
+            val x = pixels.width / 4
+            val middle = pixels.height / 2
+            assertEquals("No fill inside the button", backdrop, pixels[x, middle])
+            val top = (0 until middle).first { pixels[x, it] != backdrop }
+            assertTrue("The left edge is outlined", (0..2).any { pixels[it, middle] != backdrop })
+            assertEquals("Rounded top-left corner", backdrop, pixels[2, top + 2])
+            assertEquals("Rounded top-right corner", backdrop, pixels[pixels.width - 3, top + 2])
+            add.performClick()
+            reveal("profile_name_input").assertIsDisplayed()
+        }
+    }
+
     @Test fun providerFormUsesWhiteSurfacesSquareActionsAndPlainNotes() {
         launchSettings().use { scenario ->
-            rule.waitUntil(5_000) {
-                var ready = false
-                scenario.onActivity { ready = it.findViewById<android.view.View>(R.id.startup_loading) == null }
-                ready
-            }
+            awaitStartup(scenario)
             scenario.onActivity { activity ->
                 val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 assertTrue(bars.isAppearanceLightStatusBars)
                 assertTrue(bars.isAppearanceLightNavigationBars)
             }
             val add = reveal("add_api_profile")
-            val pixels = add.captureToImage().toPixelMap()
-            val fill = pixels[pixels.width / 4, pixels.height / 2]
-            assertTrue("Add action uses dark neutral ink", fill.red < 0.3f && fill.red == fill.green && fill.green == fill.blue)
-            val top = (0 until pixels.height / 2).first { pixels[pixels.width / 4, it] == fill }
-            assertEquals(fill, pixels[2, top + 2])
-            assertEquals(fill, pixels[pixels.width - 3, top + 2])
             add.performClick()
             reveal("protocol_anthropic-messages").performClick().assertIsSelected()
             val form = rule.onNodeWithTag("api_profile_editor").captureToImage().toPixelMap()
@@ -385,6 +416,14 @@ class ApiConnectionSettingsTest {
             reveal("edit_profile_default").performClick()
             reveal("profile_name_input").assertIsDisplayed()
             reveal("protocol_openai-responses").performClick().assertIsSelected()
+        }
+    }
+
+    private fun awaitStartup(scenario: ActivityScenario<MainActivity>) {
+        rule.waitUntil(5_000) {
+            var ready = false
+            scenario.onActivity { ready = it.findViewById<android.view.View>(R.id.startup_loading) == null }
+            ready
         }
     }
 

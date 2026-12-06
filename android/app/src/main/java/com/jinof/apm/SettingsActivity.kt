@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -87,7 +90,7 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
             }, onDelete = { deleting = editor.draft })
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
-                Button(shape = RectangleShape, enabled = !editor.busy, onClick = { status = ""; editor.add() },
+                OutlinedButton(shape = RoundedCornerShape(12.dp), enabled = !editor.busy, onClick = { status = ""; editor.add() },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
                         .testTag("add_api_profile")) {
                     Icon(Icons.Filled.Add, contentDescription = null)
@@ -162,9 +165,20 @@ private fun ApiProfileRow(profile: ApiProfile, active: Boolean, enabled: Boolean
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(shape = RectangleShape, enabled = enabled, onClick = onEdit, modifier = Modifier.testTag("edit_profile_${profile.id}")) { Text("编辑") }
-            OutlinedButton(shape = RectangleShape, enabled = enabled && !active, onClick = onActivate,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.testTag("activate_profile_${profile.id}")) { Text(if (active) "已启用" else "启用") }
+            val canActivate = enabled && !active
+            Row(
+                modifier = Modifier.testTag("activate_profile_${profile.id}")
+                    .semantics { contentDescription = "启用配置 ${profile.name}" }
+                    .toggleable(value = active, enabled = canActivate, role = Role.Switch,
+                        onValueChange = { checked -> if (checked) onActivate() })
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(if (active) "已启用" else "启用", style = MaterialTheme.typography.labelMedium)
+                // The row owns the switch action. Show the selected profile at normal contrast.
+                Switch(checked = active, onCheckedChange = null, enabled = enabled)
+            }
         }
     }
 }

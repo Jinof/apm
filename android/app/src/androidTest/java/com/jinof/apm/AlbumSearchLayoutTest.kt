@@ -84,6 +84,13 @@ class AlbumSearchLayoutTest {
 
     @Test fun emptyAlbumHasAnEmptyTagDialog() {
         showSearch(GalleryUiState())
+        val toggle = rule.onNodeWithTag("album_agent_search_switch")
+        for (agent in listOf(false, true)) {
+            if (agent) toggle.performClick().assertIsOn()
+            rule.onNodeWithTag("search_input").assertIsNotEnabled()
+            rule.onNodeWithText("完成一次标注后即可搜索", useUnmergedTree = true).assertIsDisplayed()
+            rule.onNodeWithTag("search_suggestions").assertDoesNotExist()
+        }
         rule.onNodeWithTag("all_tags_button").performClick()
         rule.onNodeWithText("暂无标签").assertIsDisplayed()
         rule.onNodeWithText("关闭").performClick()
@@ -106,6 +113,39 @@ class AlbumSearchLayoutTest {
         rule.onNodeWithTag("result_thumbnail_p2", useUnmergedTree = true).assertIsDisplayed()
         rule.onNodeWithTag("search_result_p2").performClick()
         rule.runOnIdle { assertEquals(second.photoId to second.uri, opened) }
+    }
+
+    @Test fun switchingEnginesKeepsTheQueryFieldAndTagControls() {
+        val labels = listOf("公园", "湖边", "步道")
+        val submitted = mutableListOf<String>()
+        showSearch(GalleryUiState(galleryPhotos = listOf(first, second).map(::galleryPhoto),
+            search = SearchAvailability.derive(2, labels)), onTag = { submitted += it })
+        val field = rule.onNodeWithTag("search_input")
+        val directory = rule.onNodeWithTag("all_tags_button")
+        val toggle = rule.onNodeWithTag("album_agent_search_switch")
+        val placeholder = rule.onNodeWithText("搜索描述、物体、动作或场景", useUnmergedTree = true)
+        val chips = labels.map { label -> rule.onNode(hasText(label) and hasAnyAncestor(hasTestTag("search_suggestions"))) }
+        val controls = listOf(field, directory, rule.onNodeWithContentDescription("提交搜索", useUnmergedTree = true)) + chips
+        fun bounds() = controls.map { it.assertIsDisplayed().getUnclippedBoundsInRoot() }
+
+        placeholder.assertIsDisplayed()
+        val baseline = bounds()
+        toggle.performClick().assertIsOn()
+        placeholder.assertIsDisplayed()
+        assertEquals(baseline, bounds())
+        rule.onNodeWithText("提交后使用当前 API 规划搜索").assertDoesNotExist()
+        field.performTextReplacement("周末散步")
+        toggle.performClick().assertIsOff()
+        field.assertTextContains("周末散步")
+        rule.onNodeWithTag("album_search").saveRoadmapScreenshot("search-form-keyword.png")
+        toggle.performClick().assertIsOn()
+        field.assertTextContains("周末散步")
+        rule.onNodeWithTag("album_search").saveRoadmapScreenshot("search-form-agent.png")
+        rule.runOnIdle { assertTrue(submitted.isEmpty()) }
+        chips[1].performClick()
+        directory.performClick()
+        rule.onNode(hasText("公园") and hasAnyAncestor(hasTestTag("ranked_tags"))).performClick()
+        rule.runOnIdle { assertEquals(listOf("湖边", "公园"), submitted) }
     }
 
     @Test fun agentPageContainsAnnotationAndSettings() {

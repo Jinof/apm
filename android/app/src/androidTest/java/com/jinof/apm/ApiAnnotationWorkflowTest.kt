@@ -200,7 +200,7 @@ class ApiAnnotationWorkflowTest {
         toggle.performClick().assertIsOn()
         input.assertTextContains("木栈道")
         composeRule.onNodeWithTag(first).assertDoesNotExist()
-        composeRule.onNodeWithTag("all_tags_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("all_tags_button").assertIsDisplayed()
         input.performTextReplacement(question)
         scenario.recreate()
         toggle.assertIsOn()
@@ -267,6 +267,36 @@ class ApiAnnotationWorkflowTest {
         openAgent()
         composeRule.onNodeWithTag("agent_settings").assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+    }
+
+    @Test fun tagAndSuggestionSubmissionsUseTheSelectedEngine() = withAlbumSearch { server, photos, _ ->
+        server.release.countDown()
+        val toggle = composeRule.onNodeWithTag("album_agent_search_switch")
+        val directory = composeRule.onNodeWithTag("all_tags_button")
+        val chip = composeRule.onNode(hasText("木栈道") and hasAnyAncestor(hasTestTag("search_suggestions")))
+        toggle.performClick().assertIsOn()
+        chip.assertIsDisplayed()
+        assertTrue(server.requests.isEmpty())
+        chip.performClick()
+        awaitSearchNode("album_agent_plan")
+        val input = composeRule.onNodeWithTag("search_input")
+        input.assertTextContains("木栈道")
+        assertEquals(1, server.requests.size)
+        fun lastPrompt() = JSONObject(server.requests.last().body).getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(lastPrompt().endsWith("木栈道"))
+
+        directory.performClick()
+        val reed = composeRule.onNode(hasText("芦苇") and hasAnyAncestor(hasTestTag("ranked_tags")))
+        reed.performClick()
+        awaitSearchNode("album_agent_plan")
+        input.assertTextContains("芦苇")
+        assertEquals(2, server.requests.size)
+        assertTrue(lastPrompt().endsWith("芦苇"))
+
+        toggle.performClick().assertIsOff()
+        chip.performClick()
+        awaitSearchNode("search_result_${photos[1].photoId}")
+        assertEquals(2, server.requests.size)
     }
 
     @Test fun switchingBackDuringAgentRequestLetsKeywordResultsWin() = withAlbumSearch { server, photos, _ ->

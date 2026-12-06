@@ -828,12 +828,7 @@ private fun SearchPanel(
     onSearch: (String) -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    var tagsOpen by rememberSaveable(search.agentEnabled) { mutableStateOf(false) }
-    val hint = when {
-        !state.search.enabled -> "当前没有可搜索标注，也不会显示示例或预设词。"
-        search.agentEnabled -> "提交后使用当前 API 规划搜索"
-        else -> null
-    }
+    var tagsOpen by rememberSaveable { mutableStateOf(false) }
     val submit = {
         focus.clearFocus()
         onSearch(search.query)
@@ -847,15 +842,11 @@ private fun SearchPanel(
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             placeholder = {
-                Text(when {
-                    !state.search.enabled -> "完成一次标注后即可搜索"
-                    search.agentEnabled -> "用自然语言描述要找的照片"
-                    else -> "搜索描述、物体、动作或场景"
-                })
+                Text(if (state.search.enabled) "搜索描述、物体、动作或场景" else "完成一次标注后即可搜索")
             },
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!search.agentEnabled) TextButton(
+                    TextButton(
                         onClick = {
                             focus.clearFocus()
                             tagsOpen = true
@@ -873,11 +864,13 @@ private fun SearchPanel(
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
-            supportingText = hint?.let { { Text(it) } },
+            supportingText = if (state.search.enabled) null else {
+                { Text("当前没有可搜索标注，也不会显示示例或预设词。") }
+            },
         )
-        if (!search.agentEnabled && state.search.suggestions.isNotEmpty()) {
+        if (state.search.suggestions.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(modifier = Modifier.testTag("search_suggestions"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.search.suggestions) { suggestion ->
                     AssistChip(
                         onClick = {
