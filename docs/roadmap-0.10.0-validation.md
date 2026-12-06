@@ -28,6 +28,6 @@ Promise 格式、lint 和结构检查通过。61 项 Android JVM 测试、72 项
 
 中间一轮回归中，相册搜索旋转后曾读到上一条草稿。最终完整回归通过后，同一用例单独连续复测三次，三次均通过。
 
-交付文件为 `android/APM-0.0.2-debug.apk`，保留的隔离验收包为 `/private/tmp/apm-0100-provider-Q3a4njC4/build-5/outputs/apk/debug/app-debug.apk`。两者的 SHA-256 均为 `40ed6ad1bd9f8c19dd5f45f510cd74e884e05e0bdd0e81002aa4ed91dd7269ee`。签名证书与上一交付包一致。
+交付文件为 `android/APM-0.0.2-debug.apk`，2026-12-05 验收时的隔离构建输出为 `/private/tmp/apm-0100-provider-Q3a4njC4/build-5/outputs/apk/debug/app-debug.apk`。两者的 SHA-256 均为 `40ed6ad1bd9f8c19dd5f45f510cd74e884e05e0bdd0e81002aa4ed91dd7269ee`。签名证书与上一交付包一致。
 
-真机 23127PN0CC 初次核对时已安装 0.9.0（构建 25），私有数据库、WAL 和加密配置文件均存在。安装前再次核对时，手机已从 ADB 设备列表断开，真机更新待重新连接。
+2026-12-06，真机 23127PN0CC 通过 `adb install -r` 将 `com.jinof.apm` 从 0.9.0（构建 25）升级到 0.10.0（构建 26）。从手机回读的 APK 与交付包的 SHA-256 一致。升级前后首次安装时间相同，相册数据库、WAL 和加密 API 设置文件的文件标识、大小及 SHA-256 均一致。
