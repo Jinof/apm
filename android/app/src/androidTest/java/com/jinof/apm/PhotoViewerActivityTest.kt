@@ -11,6 +11,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -19,6 +22,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -28,8 +32,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -72,6 +74,13 @@ class PhotoViewerActivityTest {
             }
             composeRule.onNodeWithTag("photo_viewer_position").assertTextEquals("1 / $totalPhotos")
             composeRule.onNodeWithTag("photo_viewer_next").assertIsEnabled()
+            val pixels = composeRule.onNodeWithTag("photo_viewer_image").captureToImage().toPixelMap()
+            val verticalMargin = (pixels.height - pixels.width * 2 / 3) / 2
+            val horizontalMargin = (pixels.width - pixels.height * 3 / 2) / 2
+            if (verticalMargin > 2) assertEquals(Color.WHITE, pixels[pixels.width / 2, verticalMargin - 2].toArgb())
+            if (horizontalMargin > 2) assertEquals(Color.WHITE, pixels[horizontalMargin - 2, pixels.height / 2].toArgb())
+            assertEquals(Color.rgb(31, 112, 170), pixels[pixels.width / 2, pixels.height / 2].toArgb())
+
 
             composeRule.onNodeWithTag("photo_viewer_image").performTouchInput {
                 val midpoint = center
@@ -115,7 +124,7 @@ class PhotoViewerActivityTest {
                 composeRule.onAllNodes(hasTestTag("photo_viewer_image") and
                     hasContentDescription(photos[1].displayName)).fetchSemanticsNodes().size == 1
             }
-            captureViewerScreenshot()
+            composeRule.onRoot().saveRoadmapScreenshot("photo-viewer-acceptance.png")
 
             composeRule.onNodeWithTag("photo_wall_scrubber").assertDoesNotExist()
             composeRule.onNodeWithTag("photo_viewer_previous").performClick()
@@ -129,21 +138,6 @@ class PhotoViewerActivityTest {
                 }
             } finally {
                 photos.forEach { photo -> context.contentResolver.delete(android.net.Uri.parse(photo.uri), null, null) }
-            }
-        }
-    }
-
-    private fun captureViewerScreenshot() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val outputDir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
-        val outputFile = File(outputDir, "photo-viewer-acceptance.png")
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { output ->
-            val screenshot = instrumentation.uiAutomation.takeScreenshot()
-            try {
-                check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
-            } finally {
-                screenshot.recycle()
             }
         }
     }

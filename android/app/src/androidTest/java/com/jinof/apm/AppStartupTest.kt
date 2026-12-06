@@ -1,6 +1,8 @@
 package com.jinof.apm
 
 import android.animation.ValueAnimator
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Animatable
 import android.view.View
 import android.widget.ProgressBar
@@ -46,6 +48,7 @@ class AppStartupTest {
             assertEquals("让照片，\n说出自己的故事", activity.findViewById<TextView>(R.id.startup_tagline).text)
             assertNull(activity.findViewById<View>(R.id.apm_page))
             val splash = activity.findViewById<View>(R.id.startup_loading)
+            assertEquals(Color.WHITE, (splash.background as ColorDrawable).color)
             splash.viewTreeObserver.addOnDrawListener {
                 if (splash.alpha > 0f && splash.alpha < 1f) intermediateFrame.set(true)
             }

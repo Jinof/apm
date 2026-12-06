@@ -676,6 +676,10 @@ class PhotoWallHeatmapActivityTest {
         val image = root.captureToImage().toPixelMap()
         fun pixel(point: Offset) = image[(point.x - origin.x).toInt(), (point.y - origin.y).toInt()]
         val palette = (0..4).map { pixel(boundsOf("heatmap_guide_level_$it").center) }
+        assertTrue("Every intensity is neutral", palette.all { it.red == it.green && it.green == it.blue })
+        assertTrue("Each higher heat level is visibly darker", palette.zipWithNext().all { (low, high) ->
+            low.red - high.red > 0.08f
+        })
         val matrix = composeRule.onNodeWithTag("heatmap_matrix")
         val matrixOrigin = matrix.fetchSemanticsNode().boundsInRoot.topLeft
         val columns = List(7) { col -> daySlots.entries.first { it.key % 7 == col }.value }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
@@ -26,6 +27,7 @@ internal fun PhotoCard.savedDetails() = StoredAnnotationDetails(displayName, ann
 @Composable
 internal fun PhotoAnnotationDetailsDialog(details: StoredAnnotationDetails, onDismiss: () -> Unit) {
     AlertDialog(
+        shape = RectangleShape,
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("annotation_details_dialog"),
         title = { Text("标注详情") },

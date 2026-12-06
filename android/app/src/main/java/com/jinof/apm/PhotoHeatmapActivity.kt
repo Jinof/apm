@@ -7,9 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,7 +113,7 @@ class PhotoHeatmapActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableApmEdgeToEdge()
         database = ApmDatabase(applicationContext)
         calendarReceiver = observeHeatmapCalendar(::reloadPhotos)
         setContent {
@@ -406,15 +404,14 @@ private fun AnnualPhotoCountHeatmap(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        val dark = isSystemInDarkTheme()
         val label = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
         val ink = MaterialTheme.colorScheme.onSurface.toArgb()
-        val palette = remember(dark, label, ink) {
+        val palette = remember(label, ink) {
             HeatmapMatrixPalette(
-                levels = (if (dark) darkHeatmapColors else lightHeatmapColors).map { it.toArgb() },
+                levels = heatmapColors.map { it.toArgb() },
                 label = label,
                 today = ink,
-                selection = (if (dark) Color(0xFF58A6FF) else Color(0xFF0969DA)).toArgb(),
+                selection = Color(0xFF0969DA).toArgb(),
             )
         }
         HeatmapMatrix(
@@ -451,7 +448,7 @@ private fun GitHubHeatmapGuide() {
                         contentDescription = if (level == 0) "热度0级，无照片" else "热度${level}级"
                     }
                     .testTag("heatmap_guide_level_$level"),
-                color = githubHeatmapColor(level),
+                color = heatmapColors[level],
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = RoundedCornerShape(2.dp),
             ) {}
@@ -461,15 +458,9 @@ private fun GitHubHeatmapGuide() {
     }
 }
 
-private val lightHeatmapColors = listOf(
-    Color(0xFFEBEDF0), Color(0xFF9BE9A8), Color(0xFF40C463), Color(0xFF30A14E), Color(0xFF216E39),
+private val heatmapColors = listOf(
+    Color(0xFFF0F0F0), Color(0xFFCACACA), Color(0xFF969696), Color(0xFF656565), Color(0xFF303030),
 )
-private val darkHeatmapColors = listOf(
-    Color(0xFF161B22), Color(0xFF0E4429), Color(0xFF006D32), Color(0xFF26A641), Color(0xFF39D353),
-)
-
-@Composable
-private fun githubHeatmapColor(level: Int): Color = (if (isSystemInDarkTheme()) darkHeatmapColors else lightHeatmapColors)[level]
 
 private fun heatmapUnitLabel(granularity: PhotoHeatmapGranularity): String = when (granularity) {
     PhotoHeatmapGranularity.DAY -> "单日"

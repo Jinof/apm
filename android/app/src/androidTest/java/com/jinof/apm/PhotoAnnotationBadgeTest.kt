@@ -1,9 +1,6 @@
 package com.jinof.apm
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
@@ -22,16 +19,15 @@ import org.junit.Test
 class PhotoAnnotationBadgeTest {
     @get:Rule val rule = createComposeRule()
 
-    @Test fun storedAnnotationShowsGreenBottomRightBadgeInWallAndSearchAndKeepsPhotoClickable() {
+    @Test fun storedAnnotationShowsCharcoalBottomRightBadgeInWallAndSearchAndKeepsPhotoClickable() {
         val annotation = PhotoAnnotation("一张已标注照片", emptyList(), "", PhotoFacets(
             "室内", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
         ))
         val stored = mutableStateOf<PhotoAnnotation?>(null)
-        val dark = mutableStateOf(false)
         val running = mutableStateOf(false)
         var opened = 0
         rule.setContent {
-            MaterialTheme(colorScheme = if (dark.value) darkColorScheme() else lightColorScheme()) {
+            ApmTheme {
                 val photo = GalleryPhotoCard("badge-photo", "content://apm.test/badge", "测试照片", null,
                     stored.value, "older-model", "older-prompt", null)
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -61,12 +57,12 @@ class PhotoAnnotationBadgeTest {
             assertEquals(bounds.width, bounds.height, 1f)
             assertTrue(image.right - bounds.right in 0f..bounds.width && image.bottom - bounds.bottom in 0f..bounds.height)
             val pixels = dot.captureToImage().toPixelMap()
-            val green = pixels[pixels.width / 2, pixels.height / 2]
-            assertTrue(green.green > green.red * 2 && green.green > green.blue * 1.5)
+            val ink = pixels[pixels.width / 2, pixels.height / 2]
+            assertTrue(ink.red == ink.green && ink.red == ink.blue && ink.red < 0.25f)
             for (y in pixels.height / 4 until pixels.height * 3 / 4) for (x in pixels.width / 4 until pixels.width * 3 / 4) {
-                assertEquals("The center of the annotation dot must be solid", green, pixels[x, y])
+                assertEquals("The center of the annotation dot must be solid", ink, pixels[x, y])
             }
-            assertNotEquals(green, pixels[0, 0])
+            assertNotEquals(ink, pixels[0, 0])
             dot.performTouchInput { click(center) }
             rule.onNodeWithTag("annotation_details_dialog").assertIsDisplayed()
             rule.onNodeWithTag("annotation_detail_caption").assertTextEquals(annotation.caption)
@@ -79,11 +75,11 @@ class PhotoAnnotationBadgeTest {
             if (tag.startsWith("photo_wall")) rule.onNodeWithTag(tag).performTouchInput { click(center) }
             else rule.onNodeWithTag("result_thumbnail_badge-photo", useUnmergedTree = true).performTouchInput { click(center) }
         }
-        rule.runOnIdle { assertEquals(2, opened); dark.value = true }
+        rule.runOnIdle { assertEquals(2, opened) }
         badges().assertCountEquals(2)
         val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
         if (output != null) {
-            val file = File(output, "annotation-badges-dark.png")
+            val file = File(output, "annotation-badges.png")
             file.parentFile?.mkdirs()
             file.outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         }

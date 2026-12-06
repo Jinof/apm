@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -84,7 +87,7 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
             }, onDelete = { deleting = editor.draft })
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
-                Button(enabled = !editor.busy, onClick = { status = ""; editor.add() },
+                Button(shape = RectangleShape, enabled = !editor.busy, onClick = { status = ""; editor.add() },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
                         .testTag("add_api_profile")) {
                     Icon(Icons.Filled.Add, contentDescription = null)
@@ -117,23 +120,25 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
         }
     }
     if (discardChanges) AlertDialog(
+        shape = RectangleShape,
         onDismissRequest = { discardChanges = false }, title = { Text("有未保存的修改") },
         text = { Text("返回列表会放弃当前草稿，已保存的配置不受影响。") },
-        confirmButton = { TextButton(onClick = {
+        confirmButton = { TextButton(shape = RectangleShape, onClick = {
             discardChanges = false; editor.closeEditor(); status = ""
         }, modifier = Modifier.testTag("discard_profile_changes")) { Text("放弃修改并返回") } },
-        dismissButton = { TextButton(onClick = { discardChanges = false },
+        dismissButton = { TextButton(shape = RectangleShape, onClick = { discardChanges = false },
             modifier = Modifier.testTag("keep_profile_changes")) { Text("继续编辑") } },
     )
     deleting?.let { profile -> AlertDialog(
+        shape = RectangleShape,
         onDismissRequest = { deleting = null }, title = { Text("删除 ${profile.name}？") },
         text = { Text("将删除此配置及其密钥；照片和历史标注会保留。") },
-        confirmButton = { TextButton(onClick = {
+        confirmButton = { TextButton(shape = RectangleShape, onClick = {
             deleting = null
             status = try { editor.delete(store, profile.id); "配置已删除" }
             catch (_: Exception) { "删除失败，请先启用其他配置" }
         }, modifier = Modifier.testTag("confirm_delete_profile")) { Text("删除") } },
-        dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+        dismissButton = { TextButton(shape = RectangleShape, onClick = { deleting = null }) { Text("取消") } },
     ) }
 }
 
@@ -156,8 +161,8 @@ private fun ApiProfileRow(profile: ApiProfile, active: Boolean, enabled: Boolean
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(enabled = enabled, onClick = onEdit, modifier = Modifier.testTag("edit_profile_${profile.id}")) { Text("编辑") }
-            OutlinedButton(enabled = enabled && !active, onClick = onActivate,
+            TextButton(shape = RectangleShape, enabled = enabled, onClick = onEdit, modifier = Modifier.testTag("edit_profile_${profile.id}")) { Text("编辑") }
+            OutlinedButton(shape = RectangleShape, enabled = enabled && !active, onClick = onActivate,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("activate_profile_${profile.id}")) { Text(if (active) "已启用" else "启用") }
         }
@@ -173,19 +178,23 @@ private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: 
         .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("正在编辑：${draft.name}${if (editor.dirty) "（未保存）" else ""}", modifier = Modifier.testTag("editing_api_profile"))
         ProviderCard(editor, enabled, onFetch)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = config.allowRemote, onCheckedChange = { editor.edit(config.copy(allowRemote = it)) },
-                enabled = enabled, modifier = Modifier.testTag("remote_consent"))
-            Text("允许将照片和搜索请求发送到此 API", modifier = Modifier.padding(start = 8.dp))
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remote_consent")
+                .toggleable(value = config.allowRemote, enabled = enabled, role = Role.Checkbox,
+                    onValueChange = { editor.edit(config.copy(allowRemote = it)) }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = config.allowRemote, onCheckedChange = null, enabled = enabled)
+            Text("允许将照片和搜索请求发送到此 API", modifier = Modifier.padding(start = 12.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("并发度", modifier = Modifier.weight(1f))
-                OutlinedButton(enabled = enabled && config.concurrency > 1,
+                OutlinedButton(shape = RectangleShape, enabled = enabled && config.concurrency > 1,
                     onClick = { editor.edit(config.copy(concurrency = config.concurrency - 1)) },
                     modifier = Modifier.testTag("decrease_api_concurrency")) { Text("减少") }
                 Text(config.concurrency.toString(), modifier = Modifier.testTag("api_concurrency"))
-                OutlinedButton(enabled = enabled && config.concurrency < 8,
+                OutlinedButton(shape = RectangleShape, enabled = enabled && config.concurrency < 8,
                     onClick = { editor.edit(config.copy(concurrency = config.concurrency + 1)) },
                     modifier = Modifier.testTag("increase_api_concurrency")) { Text("增加") }
             }
@@ -195,34 +204,33 @@ private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("合并张数", modifier = Modifier.weight(1f))
-                OutlinedButton(enabled = enabled && config.mergeCount > 1,
+                OutlinedButton(shape = RectangleShape, enabled = enabled && config.mergeCount > 1,
                     onClick = { editor.edit(config.copy(mergeCount = config.mergeCount - 1)) },
                     modifier = Modifier.testTag("decrease_merge_count")) { Text("减少") }
                 Text(config.mergeCount.toString(), modifier = Modifier.testTag("api_merge_count"))
-                OutlinedButton(enabled = enabled && config.mergeCount < 8,
+                OutlinedButton(shape = RectangleShape, enabled = enabled && config.mergeCount < 8,
                     onClick = { editor.edit(config.copy(mergeCount = config.mergeCount + 1)) },
                     modifier = Modifier.testTag("increase_merge_count")) { Text("增加") }
             }
             Text("默认 1 张。可将最多 8 张照片合成带编号的缩略图，一次请求分别标注。合并越多，单张细节越少，完整返回也可能更久。",
                 style = MaterialTheme.typography.bodySmall)
         }
-        Button(enabled = enabled, onClick = onSave, modifier = Modifier.fillMaxWidth().testTag("save_settings")) { Text("保存 API 设置") }
+        Button(shape = RectangleShape, enabled = enabled, onClick = onSave, modifier = Modifier.fillMaxWidth().testTag("save_settings")) { Text("保存 API 设置") }
         Text(status, modifier = Modifier.testTag("api_settings_status"))
-        ElevatedCard(Modifier.fillMaxWidth().testTag("multimodal_model_card")) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("功能类别：多模态模型", style = MaterialTheme.typography.titleMedium)
-                Text("用途：生成描述、标签、识别图片文字，规划自然语言搜索")
-                Text("推荐模型", style = MaterialTheme.typography.titleSmall)
-                ModelRecommendation("qwen3.6-35b-a3b", "Qwen3.6-35B-A3B NVFP4 · xspark 实测",
-                    "https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4", enabled) { editor.edit(config.copy(modelName = it)) }
-                Text("2026-09-23 在 xspark 实测完整照片标注约 10.52 秒，支持图片、OCR 与结构化输出。请确认 API 已提供该模型；其他服务使用其实际模型 ID。填入后仍需保存。",
-                    style = MaterialTheme.typography.bodySmall)
-            }
+        HorizontalDivider()
+        Column(Modifier.fillMaxWidth().testTag("multimodal_model_card"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("功能类别：多模态模型", style = MaterialTheme.typography.titleMedium)
+            Text("用途：生成描述、标签、识别图片文字，规划自然语言搜索")
+            Text("推荐模型", style = MaterialTheme.typography.titleSmall)
+            ModelRecommendation("qwen3.6-35b-a3b", "Qwen3.6-35B-A3B NVFP4 · xspark 实测",
+                "https://huggingface.co/nvidia/Qwen3.6-35B-A3B-NVFP4", enabled) { editor.edit(config.copy(modelName = it)) }
+            Text("2026-09-23 在 xspark 实测完整照片标注约 10.52 秒，支持图片、OCR 与结构化输出。请确认 API 已提供该模型；其他服务使用其实际模型 ID。填入后仍需保存。",
+                style = MaterialTheme.typography.bodySmall)
         }
         Text("家中使用 xspark 内网地址，例如 http://192.168.2.10:3000/v1；外出填写自己的 Tailscale Funnel HTTPS 地址。手机上的 localhost 指手机本身。保存和启用不会发起请求。",
             style = MaterialTheme.typography.bodySmall)
         if (editor.profiles.profiles.any { it.id == draft.id }) {
-            TextButton(enabled = enabled && draft.id != editor.profiles.activeProfileId,
+            TextButton(shape = RectangleShape, enabled = enabled && draft.id != editor.profiles.activeProfileId,
                 onClick = onDelete, modifier = Modifier.testTag("delete_api_profile")) { Text("删除此配置") }
             if (draft.id == editor.profiles.activeProfileId) Text("如需删除，请先启用其他配置。", style = MaterialTheme.typography.bodySmall)
         }
@@ -238,57 +246,56 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: (
     val ids = remember(editor.profiles.modelCatalogs, config.endpoint, config.protocol, config.apiKey) {
         editor.profiles.modelsFor(config)
     }
-    ElevatedCard(Modifier.fillMaxWidth().testTag("provider_card")) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(draft.name, editor::rename, enabled = enabled, singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("profile_name_input"), label = { Text("名称") })
-            OutlinedTextField(config.endpoint, { editor.edit(config.copy(endpoint = it)) }, enabled = enabled, singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("endpoint_input"), label = { Text("Base URL") },
-                placeholder = { Text("https://api.example.com/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-            OutlinedTextField(config.apiKey, { editor.edit(config.copy(apiKey = it)) }, enabled = enabled, singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("api_key_input"), label = { Text("API Key") },
-                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
-            val protocols = listOf(ApiProtocol.RESPONSES, ApiProtocol.MESSAGES)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                protocols.forEachIndexed { index, protocol ->
-                    SegmentedButton(selected = config.protocol == protocol, enabled = enabled,
-                        shape = SegmentedButtonDefaults.itemShape(index, protocols.size),
-                        onClick = { focus.clearFocus(); editor.edit(config.copy(protocol = protocol)) },
-                        modifier = Modifier.weight(1f).testTag("protocol_${protocol.id}"),
-                        icon = {}) { Text(protocol.label, style = MaterialTheme.typography.labelMedium) }
-                }
+    Column(Modifier.fillMaxWidth().testTag("provider_card"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(draft.name, editor::rename, enabled = enabled, singleLine = true, shape = RectangleShape,
+            modifier = Modifier.fillMaxWidth().testTag("profile_name_input"), label = { Text("名称") })
+        OutlinedTextField(config.endpoint, { editor.edit(config.copy(endpoint = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
+            modifier = Modifier.fillMaxWidth().testTag("endpoint_input"), label = { Text("Base URL") },
+            placeholder = { Text("https://api.example.com/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        OutlinedTextField(config.apiKey, { editor.edit(config.copy(apiKey = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
+            modifier = Modifier.fillMaxWidth().testTag("api_key_input"), label = { Text("API Key") },
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+        val protocols = listOf(ApiProtocol.RESPONSES, ApiProtocol.MESSAGES)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            protocols.forEach { protocol ->
+                SegmentedButton(selected = config.protocol == protocol, enabled = enabled,
+                    shape = RectangleShape,
+                    onClick = { focus.clearFocus(); editor.edit(config.copy(protocol = protocol)) },
+                    modifier = Modifier.weight(1f).testTag("protocol_${protocol.id}"),
+                    icon = {}) { Text(protocol.label, style = MaterialTheme.typography.labelMedium) }
             }
-            if (config.protocol == ApiProtocol.CHAT) {
-                Text("当前使用旧版 Chat Completions。选择上方协议可切换。", style = MaterialTheme.typography.bodySmall)
-            }
-            OutlinedButton(enabled = enabled, onClick = { focus.clearFocus(); onFetch() },
-                modifier = Modifier.fillMaxWidth().testTag("fetch_models")) {
-                Text(if (editor.fetchingModels) "正在获取模型…" else "获取模型列表")
-            }
-            if (editor.catalogStatus.isNotEmpty()) Text(editor.catalogStatus, modifier = Modifier.testTag("catalog_status"))
-            OutlinedTextField(config.modelName, { editor.edit(config.copy(modelName = it)) }, enabled = enabled,
-                modifier = Modifier.fillMaxWidth().testTag("model_input"), singleLine = true,
-                label = { Text("模型") }, placeholder = { Text("选择或输入模型 ID") },
-                trailingIcon = if (ids.isEmpty()) null else { {
-                    IconButton(enabled = enabled, onClick = { focus.clearFocus(); editor.modelPickerOpen = true },
-                        modifier = Modifier.testTag("choose_model")) {
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = "选择已获取的模型")
-                    }
-                } })
-            OutlinedButton(enabled = enabled, onClick = { focus.clearFocus(); editor.testConnection() },
-                modifier = Modifier.fillMaxWidth().testTag("test_model_api")) {
-                Text(if (editor.apiTesting) "连接中…" else "测试连接")
-            }
-            Text("使用所选模型发送一张生成的测试图片。", style = MaterialTheme.typography.bodySmall)
-            Text(editor.apiTestStatus, modifier = Modifier.testTag("model_api_test_status"))
         }
+        if (config.protocol == ApiProtocol.CHAT) {
+            Text("当前使用旧版 Chat Completions。选择上方协议可切换。", style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); onFetch() },
+            modifier = Modifier.fillMaxWidth().testTag("fetch_models")) {
+            Text(if (editor.fetchingModels) "正在获取模型…" else "获取模型列表")
+        }
+        if (editor.catalogStatus.isNotEmpty()) Text(editor.catalogStatus, modifier = Modifier.testTag("catalog_status"))
+        OutlinedTextField(config.modelName, { editor.edit(config.copy(modelName = it)) }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().testTag("model_input"), singleLine = true, shape = RectangleShape,
+            label = { Text("模型") }, placeholder = { Text("选择或输入模型 ID") },
+            trailingIcon = if (ids.isEmpty()) null else { {
+                IconButton(enabled = enabled, onClick = { focus.clearFocus(); editor.modelPickerOpen = true },
+                    modifier = Modifier.testTag("choose_model")) {
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = "选择已获取的模型")
+                }
+            } })
+        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); editor.testConnection() },
+            modifier = Modifier.fillMaxWidth().testTag("test_model_api")) {
+            Text(if (editor.apiTesting) "连接中…" else "测试连接")
+        }
+        Text("使用所选模型发送一张生成的测试图片。", style = MaterialTheme.typography.bodySmall)
+        Text(editor.apiTestStatus, modifier = Modifier.testTag("model_api_test_status"))
     }
     if (editor.modelPickerOpen) AlertDialog(
+        shape = RectangleShape,
         onDismissRequest = { editor.modelPickerOpen = false }, title = { Text("选择模型") },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("model_list")) {
                 items(ids, key = { it }) { id ->
-                    TextButton(onClick = { editor.edit(config.copy(modelName = id)) },
+                    TextButton(shape = RectangleShape, onClick = { editor.edit(config.copy(modelName = id)) },
                         modifier = Modifier.fillMaxWidth().testTag("model_option_$id")) {
                         Text(id, modifier = Modifier.weight(1f))
                         if (id == config.modelName) Text("已选")
@@ -296,7 +303,7 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: (
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { editor.modelPickerOpen = false }) { Text("关闭") } },
+        confirmButton = { TextButton(shape = RectangleShape, onClick = { editor.modelPickerOpen = false }) { Text("关闭") } },
     )
 }
 
@@ -314,7 +321,7 @@ private fun ModelRecommendation(model: String, description: String, documentatio
             Text(model, style = MaterialTheme.typography.bodyMedium)
             Text(description, style = MaterialTheme.typography.bodySmall)
         }
-        TextButton(enabled = enabled, onClick = { onSelect(model) }, modifier = Modifier.testTag("recommend_$model")) { Text("填入") }
-        TextButton(onClick = { uriHandler.openUri(documentationUrl) }) { Text("文档") }
+        TextButton(shape = RectangleShape, enabled = enabled, onClick = { onSelect(model) }, modifier = Modifier.testTag("recommend_$model")) { Text("填入") }
+        TextButton(shape = RectangleShape, onClick = { uriHandler.openUri(documentationUrl) }) { Text("文档") }
     }
 }

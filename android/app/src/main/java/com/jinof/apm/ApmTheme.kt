@@ -1,11 +1,12 @@
 package com.jinof.apm
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -14,49 +15,48 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF355F59),
+private val Ink = Color(0xFF242424)
+private val SecondaryInk = Color(0xFF505050)
+private val LightGray = Color(0xFFE6E6E6)
+
+private val ApmColors = lightColorScheme(
+    primary = Ink,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFB9ECE1),
-    onPrimaryContainer = Color(0xFF00201C),
-    secondary = Color(0xFF4B635E),
+    primaryContainer = LightGray,
+    onPrimaryContainer = Ink,
+    inversePrimary = LightGray,
+    secondary = SecondaryInk,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFCDE8E1),
-    onSecondaryContainer = Color(0xFF07201B),
-    tertiary = Color(0xFF6A5D3F),
+    secondaryContainer = LightGray,
+    onSecondaryContainer = Ink,
+    tertiary = SecondaryInk,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF3E1B8),
-    onTertiaryContainer = Color(0xFF231B00),
-    background = Color(0xFFF7FAF8),
-    onBackground = Color(0xFF181D1B),
-    surface = Color(0xFFF7FAF8),
-    onSurface = Color(0xFF181D1B),
-    surfaceVariant = Color(0xFFDBE5E1),
-    onSurfaceVariant = Color(0xFF3F4946),
-    outline = Color(0xFF6F7976),
-    outlineVariant = Color(0xFFBFC9C5),
+    tertiaryContainer = LightGray,
+    onTertiaryContainer = Ink,
+    background = Color.White,
+    onBackground = Ink,
+    surface = Color.White,
+    onSurface = Ink,
+    surfaceVariant = Color(0xFFF0F0F0),
+    onSurfaceVariant = SecondaryInk,
+    surfaceTint = Color.White,
+    inverseSurface = Ink,
+    inverseOnSurface = Color.White,
+    outline = Color(0xFF737373),
+    outlineVariant = Color(0xFFCCCCCC),
+    surfaceBright = Color.White,
+    surfaceDim = Color(0xFFDADADA),
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFFAFAFA),
+    surfaceContainer = Color(0xFFF5F5F5),
+    surfaceContainerHigh = Color(0xFFEFEFEF),
+    surfaceContainerHighest = LightGray,
 )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF9DD0C6),
-    onPrimary = Color(0xFF003731),
-    primaryContainer = Color(0xFF1B4F49),
-    onPrimaryContainer = Color(0xFFB9ECE1),
-    secondary = Color(0xFFB1CCC5),
-    onSecondary = Color(0xFF1D3530),
-    secondaryContainer = Color(0xFF344B46),
-    onSecondaryContainer = Color(0xFFCDE8E1),
-    tertiary = Color(0xFFD6C594),
-    onTertiary = Color(0xFF392F15),
-    tertiaryContainer = Color(0xFF514624),
-    onTertiaryContainer = Color(0xFFF3E1B8),
-    background = Color(0xFF101412),
-    onBackground = Color(0xFFE0E4E1),
-    surface = Color(0xFF101412),
-    onSurface = Color(0xFFE0E4E1),
-    surfaceVariant = Color(0xFF3F4946),
-    onSurfaceVariant = Color(0xFFBFC9C5),
-)
+internal fun ComponentActivity.enableApmEdgeToEdge() {
+    val whiteBar = SystemBarStyle.light(android.graphics.Color.WHITE, android.graphics.Color.BLACK)
+    enableEdgeToEdge(statusBarStyle = whiteBar, navigationBarStyle = whiteBar)
+}
 
 private val ApmTypography = Typography(
     displaySmall = TextStyle(
@@ -112,7 +112,7 @@ private val ApmShapes = Shapes(
 @Composable
 fun ApmTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = ApmColors,
         typography = ApmTypography,
         shapes = ApmShapes,
         content = content,

@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Apm" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/startup_background</item>
+        <item name="android:colorBackground">@color/startup_background</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#355F59</item>
-        <item name="android:navigationBarColor">#F7F9F7</item>
-        <item name="android:statusBarColor">#F7F9F7</item>
+        <item name="android:colorAccent">@color/startup_indicator</item>
+        <item name="android:navigationBarColor">@color/startup_background</item>
+        <item name="android:statusBarColor">@color/startup_background</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>

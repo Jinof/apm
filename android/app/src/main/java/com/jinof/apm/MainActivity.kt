@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -179,7 +178,7 @@ class MainActivity : ComponentActivity() {
         selectedPhotoRange = navigation.photoHeatmapSelection()
         requestedDockDestination = navigation.dockDestination()
         agentSettingsOpen = navigation.showsAgentSettings()
-        enableEdgeToEdge()
+        enableApmEdgeToEdge()
         database = ApmDatabase(applicationContext)
         selectionSession = ViewModelProvider(this)[AnnotationSelectionSession::class.java]
         settingsStore = SettingsStore(applicationContext)
@@ -790,7 +789,7 @@ private fun FloatingPhotoDate(
         Text(
             remember(photo.dateTakenMillis, zone) { formatCaptureDate(photo.dateTakenMillis, zone) },
             modifier = modifier.padding(start = 8.dp, top = 4.dp)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surface)
                 .padding(horizontal = 8.dp, vertical = 3.dp).testTag("album_floating_date"),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
@@ -1068,7 +1067,7 @@ private fun Thumbnail(
                     .background(Color.White, CircleShape).padding(3.dp)
                     .semantics { this.contentDescription = "正在标注" }
                     .testTag("photo_annotation_running"),
-                color = Color(0xFF15803D), strokeWidth = 3.dp,
+                color = MaterialTheme.colorScheme.primary, strokeWidth = 3.dp,
             )
         } else if (details != null) {
             IconButton(onClick = { detailsOpen = true }, modifier = Modifier.align(AbsoluteAlignment.BottomRight)
@@ -1076,7 +1075,7 @@ private fun Thumbnail(
                 .testTag("photo_annotation_badge")) {
                 Box(Modifier.fillMaxSize().padding(3.dp), contentAlignment = AbsoluteAlignment.BottomRight) {
                     Spacer(Modifier.size(if (compact) 11.dp else 13.dp)
-                        .background(Color(0xFF15803D), CircleShape)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
                         .border(1.dp, Color.White, CircleShape)
                         .testTag("photo_annotation_dot"))
                 }

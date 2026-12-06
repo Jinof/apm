@@ -8,9 +8,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -48,7 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -92,10 +90,7 @@ class PhotoViewerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
+        enableApmEdgeToEdge()
         database = ApmDatabase(applicationContext)
         setContent {
             ApmTheme {
@@ -183,12 +178,12 @@ private fun PhotoViewerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(MaterialTheme.colorScheme.background)
             .testTag("photo_viewer"),
     ) {
         when {
             state.loading -> CircularProgressIndicator(
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.align(Alignment.Center).testTag("photo_viewer_loading"),
             )
             photo != null -> key(photo.photoId, photo.uri) {
@@ -203,7 +198,7 @@ private fun PhotoViewerScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.58f))
+                .background(MaterialTheme.colorScheme.surface)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -212,14 +207,14 @@ private fun PhotoViewerScreen(
                 Icon(
                     Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "返回照片墙",
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = photo?.displayName ?: "照片查看器",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -227,7 +222,7 @@ private fun PhotoViewerScreen(
                 if (photo != null) {
                     Text(
                         text = formatViewerCaptureDate(photo.dateTakenMillis),
-                        color = Color.White.copy(alpha = 0.74f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                     )
@@ -236,7 +231,7 @@ private fun PhotoViewerScreen(
             if (photo != null) {
                 Text(
                     text = "${state.selectedIndex + 1} / ${state.photos.size}",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 12.dp).testTag("photo_viewer_position"),
                 )
@@ -245,12 +240,12 @@ private fun PhotoViewerScreen(
 
         if (photo != null) {
             Surface(
-                color = Color.Black.copy(alpha = 0.58f),
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(bottom = 12.dp),
-                shape = MaterialTheme.shapes.extraLarge,
+                shape = RectangleShape,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -265,13 +260,13 @@ private fun PhotoViewerScreen(
                         Icon(
                             Icons.Outlined.ChevronLeft,
                             contentDescription = "上一张照片",
-                            tint = if (state.selectedIndex > 0) Color.White else Color.White.copy(alpha = 0.3f),
+                            tint = if (state.selectedIndex > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                             modifier = Modifier.size(32.dp),
                         )
                     }
                     Text(
                         text = "双指缩放与拖动",
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.padding(horizontal = 14.dp),
                     )
@@ -284,9 +279,9 @@ private fun PhotoViewerScreen(
                             Icons.Outlined.ChevronRight,
                             contentDescription = "下一张照片",
                             tint = if (state.selectedIndex < state.photos.lastIndex) {
-                                Color.White
+                                MaterialTheme.colorScheme.onSurface
                             } else {
-                                Color.White.copy(alpha = 0.3f)
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                             },
                             modifier = Modifier.size(32.dp),
                         )
@@ -321,7 +316,7 @@ private fun ZoomableViewerImage(photo: PhotoViewerItem, decodeLock: Mutex) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when (val image = loadState) {
             ViewerImageLoadState.Loading -> CircularProgressIndicator(
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("photo_viewer_image_loading"),
             )
             is ViewerImageLoadState.Failed -> ViewerError(
@@ -376,7 +371,7 @@ private fun ZoomableBitmap(photo: PhotoViewerItem, bitmap: Bitmap) {
         )
         if (transform.scale > PhotoViewerTransformPolicy.MIN_SCALE) {
             Surface(
-                color = Color.Black.copy(alpha = 0.62f),
+                color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp),
             ) {
@@ -387,7 +382,7 @@ private fun ZoomableBitmap(photo: PhotoViewerItem, bitmap: Bitmap) {
                     Icon(
                         Icons.Outlined.CenterFocusStrong,
                         contentDescription = "适合屏幕",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -405,12 +400,12 @@ private fun ViewerError(message: String, modifier: Modifier = Modifier) {
         Icon(
             Icons.Outlined.PhotoLibrary,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.7f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(48.dp),
         )
         Text(
             text = message,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.bodyLarge,
         )
     }

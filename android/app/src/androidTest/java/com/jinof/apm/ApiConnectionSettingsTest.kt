@@ -3,6 +3,8 @@ package com.jinof.apm
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -344,6 +346,45 @@ class ApiConnectionSettingsTest {
                 rule.onNodeWithTag("choose_model").assertDoesNotExist()
                 assertEquals(4, server.requests.size)
             }
+        }
+    }
+
+    @Test fun providerFormUsesWhiteSurfacesSquareActionsAndPlainNotes() {
+        launchSettings().use { scenario ->
+            rule.waitUntil(5_000) {
+                var ready = false
+                scenario.onActivity { ready = it.findViewById<android.view.View>(R.id.startup_loading) == null }
+                ready
+            }
+            scenario.onActivity { activity ->
+                val bars = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                assertTrue(bars.isAppearanceLightStatusBars)
+                assertTrue(bars.isAppearanceLightNavigationBars)
+            }
+            val add = reveal("add_api_profile")
+            val pixels = add.captureToImage().toPixelMap()
+            val fill = pixels[pixels.width / 4, pixels.height / 2]
+            assertTrue("Add action uses dark neutral ink", fill.red < 0.3f && fill.red == fill.green && fill.green == fill.blue)
+            val top = (0 until pixels.height / 2).first { pixels[pixels.width / 4, it] == fill }
+            assertEquals(fill, pixels[2, top + 2])
+            assertEquals(fill, pixels[pixels.width - 3, top + 2])
+            add.performClick()
+            reveal("protocol_anthropic-messages").performClick().assertIsSelected()
+            val form = rule.onNodeWithTag("api_profile_editor").captureToImage().toPixelMap()
+            assertEquals(Color.White, form[2, form.height / 2])
+            val dock = rule.onNodeWithTag("bottom_dock").captureToImage().toPixelMap()
+            assertEquals(Color.White, dock[2, dock.height / 2])
+            rule.onRoot().saveRoadmapScreenshot("api-new.png")
+
+            val note = reveal("multimodal_model_card").performScrollTo()
+            val notes = note.captureToImage().toPixelMap()
+            assertEquals(Color.White, notes[notes.width - 2, notes.height / 2])
+            rule.onRoot().saveRoadmapScreenshot("api-notes.png")
+            reveal("api_editor_back").performClick()
+            rule.onNodeWithTag("discard_profile_changes").performClick()
+            reveal("edit_profile_default").performClick()
+            reveal("profile_name_input").assertIsDisplayed()
+            reveal("protocol_openai-responses").performClick().assertIsSelected()
         }
     }
 

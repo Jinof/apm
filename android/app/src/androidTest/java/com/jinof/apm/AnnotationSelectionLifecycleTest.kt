@@ -35,8 +35,8 @@ class AnnotationSelectionLifecycleTest {
         val rows = persistentRows(db)
         val settings = settingsBytes()
         val grants = context.contentResolver.persistedUriPermissions.map { it.uri.toString() }.sorted()
-        launch().use {
-            awaitHome()
+        launch().use { scenario ->
+            awaitHome(scenario)
             assertCount(0)
             assertEquals(rows, persistentRows(db))
             assertEquals(settings, settingsBytes())
@@ -47,7 +47,7 @@ class AnnotationSelectionLifecycleTest {
 
     @Test fun pickerCancelRecreationBackgroundDockAndViewerKeepCurrentSelection() = withPhoto { db, photo ->
         launch().use { scenario ->
-            awaitHome()
+            awaitHome(scenario)
             scenario.onActivity { it.onPhotosSelected(listOf(Uri.parse(photo.uri))) }
             assertCount(1)
             val selected = selectedRows(db)
@@ -73,7 +73,7 @@ class AnnotationSelectionLifecycleTest {
 
     @Test fun albumBackAndTaskRemovalStartNewEmptySessions() = withPhoto { _, photo ->
         launch().use { scenario ->
-            awaitHome()
+            awaitHome(scenario)
             scenario.onActivity { it.onPhotosSelected(listOf(Uri.parse(photo.uri))) }
             assertCount(1)
             rule.onNodeWithTag("dock_album").performClick()
@@ -82,14 +82,14 @@ class AnnotationSelectionLifecycleTest {
             rule.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
         launch().use { scenario ->
-            awaitHome()
+            awaitHome(scenario)
             assertCount(0)
             scenario.onActivity { it.onPhotosSelected(listOf(Uri.parse(photo.uri))) }
             assertCount(1)
             scenario.onActivity { it.finishAndRemoveTask() }
             rule.waitUntil(5_000) { scenario.state == Lifecycle.State.DESTROYED }
         }
-        launch().use { awaitHome(); assertCount(0) }
+        launch().use { scenario -> awaitHome(scenario); assertCount(0) }
     }
 
     @Test fun sessionInitializesOnceAndRejectsClosedSessionImports() = withPhoto { db, photo ->
@@ -112,11 +112,12 @@ class AnnotationSelectionLifecycleTest {
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     )
 
-    private fun awaitHome() {
+    private fun awaitHome(scenario: ActivityScenario<MainActivity>) {
         rule.waitUntil(10_000) {
-            rule.onAllNodesWithTag("dock_album").fetchSemanticsNodes().isNotEmpty()
+            var splashGone = false
+            scenario.onActivity { splashGone = it.findViewById<android.view.View>(R.id.startup_loading) == null }
+            splashGone && rule.onAllNodesWithTag("dock_album").fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag("startup_loading").assertDoesNotExist()
         rule.onNodeWithTag("startup_story_dialog").assertDoesNotExist()
         rule.onNodeWithTag("startup_story_continue").assertDoesNotExist()
         rule.onNodeWithTag("startup_story_skip").assertDoesNotExist()
