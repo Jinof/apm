@@ -13,17 +13,25 @@ class EndpointPolicyTest {
         assertEquals(2, c.concurrency); assertEquals(8, c.mergeCount)
     }
 
-    @org.junit.Test fun concurrencyDefaultsToEightAndRejectsOutOfRange() {
-        org.junit.Assert.assertEquals(8, InferenceConfig().concurrency)
+    @Test fun concurrencyDefaultsToEightAndRejectsOutOfRange() {
+        assertEquals(8, InferenceConfig().concurrency)
         for (value in listOf(0, 9, -1)) {
-            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            assertThrows(IllegalArgumentException::class.java) {
                 EndpointPolicy.validate(InferenceConfig("http://localhost/v1", "model", true, concurrency = value))
             }
         }
         for (value in listOf(1, 2, 8)) {
-            org.junit.Assert.assertEquals(value, EndpointPolicy.validate(
+            assertEquals(value, EndpointPolicy.validate(
                 InferenceConfig("http://localhost/v1", "model", true, concurrency = value)).concurrency)
         }
+    }
+
+    @Test fun bypassesProxyOnlyForLocalAddresses() {
+        fun local(host: String) = EndpointPolicy.isLocalNetwork(InferenceConfig("http://$host/v1"))
+        for (host in listOf("localhost", "127.0.0.1", "[::1]", "pc.local", "192.168.0.3", "10.0.0.1", "172.31.0.2", "169.254.0.2"))
+            assertTrue(host, local(host))
+        for (host in listOf("127.0.0.1.example.com", "172.32.0.2", "api.example.com", "192.0.2.1"))
+            assertFalse(host, local(host))
     }
 
     @Test fun defaultIsUnconfiguredAndCannotSendRequests() {

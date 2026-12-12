@@ -110,35 +110,15 @@ class ApiSearchPlanner(
         try {
             require(parsed.keys().asSequence().toSet() == setOf("summary", "queries", "match"))
             require(parsed.get("summary") is String && parsed.get("match") is String)
-            val queries = parsed.getJSONArray("queries").let { array ->
-                List(array.length()) { index ->
-                    val value = array.get(index)
-                    require(value is String)
-                    value
-                }
-            }
-            return AgentSearchPlan(parsed.getString("summary"), queries, parsed.getString("match"))
+            return AgentSearchPlan(parsed.getString("summary"), parsed.strings("queries"), parsed.getString("match"))
         } catch (_: Exception) {
             throw IllegalStateException("API 返回的搜索计划不符合约定")
         }
     }
 
-    private fun planSchema(): JSONObject = JSONObject()
-        .put("type", "object")
-        .put(
-            "properties",
-            JSONObject()
-                .put("summary", JSONObject().put("type", "string"))
-                .put(
-                    "queries",
-                    JSONObject()
-                        .put("type", "array")
-                        .put("items", JSONObject().put("type", "string"))
-                        .put("minItems", 1)
-                        .put("maxItems", 4),
-                )
-                .put("match", JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "any")))),
-        )
-        .put("required", JSONArray(listOf("summary", "queries", "match")))
-        .put("additionalProperties", false)
+    private fun planSchema() = objectSchema(
+        "summary" to JSONObject().put("type", "string"),
+        "queries" to arraySchema(JSONObject().put("type", "string"), 4).put("minItems", 1),
+        "match" to JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "any"))),
+    )
 }

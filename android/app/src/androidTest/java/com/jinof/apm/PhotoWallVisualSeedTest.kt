@@ -1,7 +1,8 @@
 package com.jinof.apm
 
 import android.content.Context
-import android.provider.MediaStore
+import android.content.ContentUris
+import android.provider.MediaStore.Images.Media
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -9,7 +10,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.security.MessageDigest
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -38,11 +38,7 @@ class PhotoWallVisualSeedTest {
             database.upsertAccessiblePhotos(photos)
             val fixtureIds = photos.map(ScannedPhoto::photoId).toSet()
             val wall = database.galleryPhotos().filter { it.photoId in fixtureIds }
-            val heatmap = PhotoWallOrganizer.heatmap(
-                year = 2026,
-                photos = wall,
-                zoneId = ZoneId.systemDefault(),
-            )
+            val heatmap = PhotoWallOrganizer.heatmap(2026, wall, ZoneId.systemDefault())
             assertEquals(7, wall.size)
             assertEquals(7, heatmap.totalCount)
             assertEquals(4, heatmap.maxDayCount)
@@ -50,60 +46,20 @@ class PhotoWallVisualSeedTest {
         }
     }
 
-    private fun publicFixturePhotos(
-        context: Context,
-        dates: Map<String, Long>,
-    ): List<ScannedPhoto> {
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_MODIFIED,
-            MediaStore.Images.Media.MIME_TYPE,
-        )
-        return context.contentResolver.query(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            projection,
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-            val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-            val modifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-            val typeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
+    private fun publicFixturePhotos(context: Context, dates: Map<String, Long>): List<ScannedPhoto> {
+        val columns = arrayOf(Media._ID, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED, Media.MIME_TYPE)
+        val names = dates.keys.toTypedArray()
+        val filter = "${Media.DISPLAY_NAME} IN (${names.joinToString(",") { "?" }})"
+        val collection = Media.EXTERNAL_CONTENT_URI
+        return context.contentResolver.query(collection, columns, filter, names, null)?.use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameColumn)
+                    val name = cursor.getString(1)
                     val date = dates[name] ?: continue
-                    val id = cursor.getLong(idColumn)
-                    val uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-                        .buildUpon()
-                        .appendPath(id.toString())
-                        .build()
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    context.contentResolver.openInputStream(uri).use { input ->
-                        requireNotNull(input) { "Cannot read public visual fixture $name" }
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            digest.update(buffer, 0, count)
-                        }
-                    }
-                    add(
-                        ScannedPhoto(
-                            uri = uri.toString(),
-                            mediaStoreId = id,
-                            photoId = digest.digest().joinToString("") { "%02x".format(it) },
-                            displayName = name,
-                            mediaType = cursor.getString(typeColumn) ?: "image/jpeg",
-                            byteSize = cursor.getLong(sizeColumn),
-                            modifiedSeconds = cursor.getLong(modifiedColumn),
-                            dateTakenMillis = date,
-                        ),
-                    )
+                    val id = cursor.getLong(0)
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    add(ScannedPhoto(uri.toString(), id, context.fixtureHash(uri), name,
+                        cursor.getString(4) ?: "image/jpeg", cursor.getLong(2), cursor.getLong(3), date))
                 }
             }
         }.orEmpty()

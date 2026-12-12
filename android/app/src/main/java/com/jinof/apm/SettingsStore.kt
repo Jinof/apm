@@ -85,15 +85,20 @@ class SettingsStore(context: Context) {
             allowRemote = preferences.getBoolean("allow_remote", false),
             protocol = ApiProtocol.CHAT,
         ))
-        runCatching { persist(legacy); preferences.edit().clear().commit(); legacy }.getOrElse { ApiProfiles.single() }
+        runCatching { persist(legacy, clearLegacy = true) }.getOrElse { ApiProfiles.single() }
     }
 
-    fun save(candidate: InferenceConfig): InferenceConfig = synchronized(LOCK) {
-        val state = readProfiles(forUpdate = true)
-        saveProfile(state.active.id, state.active.name, candidate).active.config
+    private inline fun update(clearLegacy: Boolean = false, change: ApiProfiles.() -> ApiProfiles): ApiProfiles = synchronized(LOCK) {
+        val before = readProfiles(forUpdate = true)
+        val next = before.change()
+        if (next === before) before else persist(next, clearLegacy)
     }
 
-    fun saveProfile(id: String, name: String, candidate: InferenceConfig): ApiProfiles = synchronized(LOCK) {
+    fun save(candidate: InferenceConfig) = update(clearLegacy = true) { withProfile(active.id, active.name, candidate) }.active.config
+
+    fun saveProfile(id: String, name: String, candidate: InferenceConfig) = update(clearLegacy = true) { withProfile(id, name, candidate) }
+
+    private fun ApiProfiles.withProfile(id: String, name: String, candidate: InferenceConfig): ApiProfiles {
         require(id.isNotBlank())
         require(candidate.mergeCount in 1..8) { "合并张数需为 1 至 8" }
         require(candidate.concurrency in 1..8) { "并发度需为 1 至 8" }
@@ -101,33 +106,28 @@ class SettingsStore(context: Context) {
         require(label.isNotEmpty() && label.length <= 60) { "配置名称需为 1 至 60 个字符" }
         val normalized = candidate.copy(endpoint = candidate.endpoint.trim().trimEnd('/'), modelName = candidate.modelName.trim(), apiKey = candidate.apiKey.trim())
         val saved = if (normalized.allowRemote) EndpointPolicy.validate(normalized) else normalized
-        val state = readProfiles(forUpdate = true)
         val profile = ApiProfile(id, label, saved)
-        val next = if (state.profiles.any { it.id == id }) state.profiles.map { if (it.id == id) profile else it }
-            else state.profiles + profile
-        state.copy(profiles = next).also { persist(it); preferences.edit().clear().commit() }
+        val next = if (profiles.any { it.id == id }) profiles.map { if (it.id == id) profile else it }
+            else profiles + profile
+        return copy(profiles = next)
     }
 
-    fun saveModelCatalog(config: InferenceConfig, ids: List<String>): ApiProfiles = synchronized(LOCK) {
-        val state = readProfiles(forUpdate = true)
-        state.copy(modelCatalogs = state.modelCatalogs + (ApiProfiles.catalogKey(config) to ids)).also(::persist)
+    fun saveModelCatalog(config: InferenceConfig, ids: List<String>) = update {
+        copy(modelCatalogs = modelCatalogs + (ApiProfiles.catalogKey(config) to ids))
     }
 
-    fun activateProfile(id: String): ApiProfiles = synchronized(LOCK) {
-        val state = readProfiles(forUpdate = true)
-        require(state.profiles.any { it.id == id }) { "配置不存在" }
-        if (state.activeProfileId == id) return@synchronized state
-        state.copy(activeProfileId = id).also(::persist)
+    fun activateProfile(id: String) = update {
+        require(profiles.any { it.id == id }) { "配置不存在" }
+        if (activeProfileId == id) this else copy(activeProfileId = id)
     }
 
-    fun deleteProfile(id: String): ApiProfiles = synchronized(LOCK) {
-        val state = readProfiles(forUpdate = true)
-        require(id != state.activeProfileId) { "请先切换到其他配置，再删除当前配置" }
-        require(state.profiles.any { it.id == id }) { "配置不存在" }
-        val remaining = state.profiles.filterNot { it.id == id }
-        val key = ApiProfiles.catalogKey(state.profiles.single { it.id == id }.config)
-        val catalogs = if (remaining.any { ApiProfiles.catalogKey(it.config) == key }) state.modelCatalogs else state.modelCatalogs - key
-        state.copy(profiles = remaining, modelCatalogs = catalogs).also(::persist)
+    fun deleteProfile(id: String) = update {
+        require(id != activeProfileId) { "请先切换到其他配置，再删除当前配置" }
+        val removed = requireNotNull(profiles.singleOrNull { it.id == id }) { "配置不存在" }
+        val remaining = profiles - removed
+        val key = ApiProfiles.catalogKey(removed.config)
+        val catalogs = if (remaining.any { ApiProfiles.catalogKey(it.config) == key }) modelCatalogs else modelCatalogs - key
+        copy(profiles = remaining, modelCatalogs = catalogs)
     }
 
     private fun configFromJson(value: JSONObject) = InferenceConfig(
@@ -137,7 +137,7 @@ class SettingsStore(context: Context) {
         ApiProtocol.entries.single { it.id == value.optString("protocol", ApiProtocol.CHAT.id) },
     )
 
-    private fun persist(state: ApiProfiles) {
+    private fun persist(state: ApiProfiles, clearLegacy: Boolean): ApiProfiles {
         val entries = state.profiles.map { p -> JSONObject().put("id", p.id).put("name", p.name)
             .put("endpoint", p.config.endpoint).put("model", p.config.modelName)
             .put("protocol", p.config.protocol.id).put("consent", p.config.allowRemote).put("key", p.config.apiKey).put("concurrency", p.config.concurrency).put("mergeCount", p.config.mergeCount) }
@@ -150,6 +150,9 @@ class SettingsStore(context: Context) {
         val stream = atomic.startWrite()
         try { stream.write(wrapper.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
         catch (error: Exception) { atomic.failWrite(stream); throw error }
+        // Do not remove the legacy copy until the encrypted file is durable.
+        if (clearLegacy && preferences.all.isNotEmpty()) preferences.edit().clear().commit()
+        return state
     }
 
     private fun key(): SecretKey {

@@ -23,8 +23,7 @@ class AlbumSearchLayoutTest {
     @get:Rule val rule = createComposeRule()
 
     private val longTag = "城市公园里的步行路线".repeat(5)
-    private val facets = PhotoFacets("天亮", emptyList(), emptyList(), emptyList(),
-        emptyList(), listOf("公园"), listOf("晴天"))
+    private val facets = PhotoFacets("天亮", scenes = listOf("公园"), weather = listOf("晴天"))
     private val first = photo(1, listOf("公园", longTag, "湖边", "步道", "树木", "倒影"))
     private val second = photo(2, listOf("公园", longTag))
 

@@ -8,7 +8,6 @@ import android.util.Log
 import android.util.Size
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import kotlin.math.roundToInt
 
 internal object VlmInferencePolicy {
@@ -18,19 +17,12 @@ internal object VlmInferencePolicy {
 
     val maxEdgeAttempts = intArrayOf(PRIMARY_MAX_EDGE, RETRY_MAX_EDGE)
 
-    fun isContextOverflow(message: String): Boolean {
-        val normalized = message.lowercase()
-        return "context" in normalized && (
-            "exceed" in normalized ||
-                "too large" in normalized ||
-                "too long" in normalized
-            )
+    fun isContextOverflow(message: String): Boolean = message.lowercase().let {
+        "context" in it && ("exceed" in it || "too large" in it || "too long" in it)
     }
 
-    fun shouldRetryContextOverflow(attemptIndex: Int, status: Int, message: String): Boolean =
-        attemptIndex == 0 &&
-            status in setOf(HttpURLConnection.HTTP_BAD_REQUEST, HttpURLConnection.HTTP_ENTITY_TOO_LARGE) &&
-            isContextOverflow(message)
+    fun shouldRetryContextOverflow(attemptIndex: Int, status: Int, overflow: Boolean) =
+        attemptIndex == 0 && (status == 400 || status == 413) && overflow
 }
 
 internal data class EncodedVlmImage(
@@ -40,10 +32,7 @@ internal data class EncodedVlmImage(
 )
 
 internal object VlmThumbnailEncoder {
-    fun encode(
-        source: Bitmap,
-        maxEdge: Int,
-    ): EncodedVlmImage {
+    fun encode(source: Bitmap, maxEdge: Int): EncodedVlmImage {
         require(maxEdge > 0) { "推理缩略图边长必须为正数" }
         val sourceMaxEdge = maxOf(source.width, source.height)
         val bounded = if (sourceMaxEdge <= maxEdge) {
@@ -85,55 +74,41 @@ class ApiVlmClient(
 
     override fun close() = api.close()
 
-    fun annotate(uri: Uri, onStage: (String) -> Unit = {}): PhotoAnnotation {
-        // Validate the destination and consent before loading photo bytes.
-        var contextOverflow: ApiRequestException? = null
-        for ((attemptIndex, maxEdge) in VlmInferencePolicy.maxEdgeAttempts.withIndex()) {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            onStage(if (attemptIndex == 0) "准备图片缩略图" else "缩小图片后重试")
-            val image = resizedJpegBase64(uri, maxEdge)
-            Log.i(VLM_LOG_TAG, "request attempt=${attemptIndex + 1} thumbnail=${image.width}x${image.height}")
-            val parsed = try {
-                onStage("请求模型，等待响应")
-                api.complete(AnnotationRequestFactory.create(config.modelName, image.base64, config.protocol))
-            } catch (error: ApiRequestException) {
-                if (attemptIndex != 0 || error.status !in setOf(400, 413) || !error.contextOverflow) throw error
-                contextOverflow = error
-                continue
-            }
-            return try {
-                onStage("校验标注结构")
-                AnnotationContract.parseVlm(parsed)
-            } catch (_: Exception) {
-                throw IllegalStateException("API 返回的照片标注不符合约定，原有数据已保留")
-            }
-        }
-        throw checkNotNull(contextOverflow)
-    }
-
     fun annotateGroup(uris: List<Uri>, onStage: (String) -> Unit = {}): List<PhotoAnnotation> {
         require(uris.size in 1..config.mergeCount)
-        if (config.mergeCount == 1) return listOf(annotate(uris.single(), onStage))
-        var contextOverflow: ApiRequestException? = null
-        for ((attempt, maxEdge) in VlmInferencePolicy.maxEdgeAttempts.withIndex()) {
+        // A short final group still uses numbered slots when the profile requests collages.
+        val collage = config.mergeCount > 1
+        for ((attempt, edge) in VlmInferencePolicy.maxEdgeAttempts.withIndex()) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            onStage(if (attempt == 0) "准备 ${uris.size} 张编号合图" else "缩小合图后重试")
-            val image = NumberedCollage.encode(uris.size, maxEdge) { index, edge ->
-                NumberedCollage.loadPhoto(resolver, uris[index], edge)
+            val body = if (collage) {
+                onStage(if (attempt == 0) "准备 ${uris.size} 张编号合图" else "缩小合图后重试")
+                val image = NumberedCollage.encode(uris.size, edge) { index, size ->
+                    NumberedCollage.loadPhoto(resolver, uris[index], size)
+                }
+                AnnotationRequestFactory.createBatch(config.modelName, image.base64, uris.size, config.protocol)
+            } else {
+                onStage(if (attempt == 0) "准备图片缩略图" else "缩小图片后重试")
+                val image = resizedJpegBase64(uris.single(), edge)
+                Log.i(VLM_LOG_TAG, "request attempt=${attempt + 1} thumbnail=${image.width}x${image.height}")
+                AnnotationRequestFactory.create(config.modelName, image.base64, config.protocol)
             }
+            onStage(if (collage) "请求模型，等待整组响应" else "请求模型，等待响应")
             val response = try {
-                onStage("请求模型，等待整组响应")
-                api.complete(AnnotationRequestFactory.createBatch(config.modelName, image.base64, uris.size, config.protocol))
+                api.complete(body)
             } catch (error: ApiRequestException) {
-                if (attempt != 0 || error.status !in setOf(400, 413) || !error.contextOverflow) throw error
-                contextOverflow = error
+                if (!VlmInferencePolicy.shouldRetryContextOverflow(attempt, error.status, error.contextOverflow)) throw error
                 continue
             }
-            onStage("校验整组编号与标注结构")
-            return try { BatchAnnotationContract.parse(response, uris.size) }
-            catch (_: Exception) { throw IllegalStateException("合图标注缺失、编号重复或结构无效，本组原有数据已保留") }
+            onStage(if (collage) "校验整组编号与标注结构" else "校验标注结构")
+            return try {
+                if (collage) BatchAnnotationContract.parse(response, uris.size)
+                else listOf(AnnotationContract.parseVlm(response))
+            } catch (_: Exception) {
+                error(if (collage) "合图标注缺失、编号重复或结构无效，本组原有数据已保留"
+                    else "API 返回的照片标注不符合约定，原有数据已保留")
+            }
         }
-        throw checkNotNull(contextOverflow)
+        error("未配置推理缩略图尺寸")
     }
 
     private fun resizedJpegBase64(uri: Uri, maxEdge: Int): EncodedVlmImage {

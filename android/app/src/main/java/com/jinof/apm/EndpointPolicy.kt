@@ -32,37 +32,18 @@ object EndpointPolicy {
         return config.copy(endpoint = endpoint)
     }
 
-    fun isLoopback(config: InferenceConfig): Boolean {
-        val host = try {
-            URI(config.endpoint).host
-        } catch (_: Exception) {
-            null
-        }
-        return host != null && isLoopbackHost(host)
-    }
-
     fun isLocalNetwork(config: InferenceConfig): Boolean {
-        val host = try {
-            URI(config.endpoint).host?.lowercase()
-        } catch (_: Exception) {
-            null
-        } ?: return false
-        if (isLoopbackHost(host) || host.endsWith(".local")) return true
-        val octets = host.split('.').mapNotNull(String::toIntOrNull)
-        if (octets.size != 4 || octets.any { it !in 0..255 }) return false
-        return octets[0] == 10 ||
-            (octets[0] == 172 && octets[1] in 16..31) ||
-            (octets[0] == 192 && octets[1] == 168) ||
-            (octets[0] == 169 && octets[1] == 254) ||
-            octets[0] == 127
-    }
-
-    private fun isLoopbackHost(host: String): Boolean {
-        val normalized = host.lowercase().removePrefix("[").removeSuffix("]")
-        if (normalized == "localhost" || normalized == "::1" || normalized == "0:0:0:0:0:0:0:1") {
-            return true
+        val host = runCatching { URI(config.endpoint).host?.lowercase()?.removeSurrounding("[", "]") }
+            .getOrNull() ?: return false
+        if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1" || host.endsWith(".local")) return true
+        val ip = host.split('.').map { it.toIntOrNull() ?: return false }
+        if (ip.size != 4 || ip.any { it !in 0..255 }) return false
+        return when (ip[0]) {
+            10, 127 -> true
+            172 -> ip[1] in 16..31
+            192 -> ip[1] == 168
+            169 -> ip[1] == 254
+            else -> false
         }
-        val octets = normalized.split('.').mapNotNull(String::toIntOrNull)
-        return octets.size == 4 && octets.all { it in 0..255 } && octets[0] == 127
     }
 }

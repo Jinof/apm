@@ -74,12 +74,14 @@ class ExternalApiClientTest {
     }
 
     @Test fun contextRetryIsLimitedToTheFirstBadRequestOrPayloadTooLargeResponse() {
+        val overflow = VlmInferencePolicy.isContextOverflow("context length exceeded")
+        val auth = VlmInferencePolicy.isContextOverflow("authentication failed")
         for (status in listOf(400, 413)) {
-            assertTrue(VlmInferencePolicy.shouldRetryContextOverflow(0, status, "context length exceeded"))
-            assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(1, status, "context length exceeded"))
-            assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, status, "authentication failed"))
+            assertTrue(VlmInferencePolicy.shouldRetryContextOverflow(0, status, overflow))
+            assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(1, status, overflow))
+            assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, status, auth))
         }
-        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, 500, "context length exceeded"))
+        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, 500, overflow))
     }
 
     @Test fun responseSizeIsBoundedBeforeParsing() {

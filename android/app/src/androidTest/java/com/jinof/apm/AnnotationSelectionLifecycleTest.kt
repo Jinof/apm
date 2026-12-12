@@ -1,13 +1,9 @@
 package com.jinof.apm
 
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Intent
 import android.database.Cursor
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
@@ -19,7 +15,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import java.security.MessageDigest
-import java.util.UUID
 
 class AnnotationSelectionLifecycleTest {
     @get:Rule val rule = createEmptyComposeRule()
@@ -164,27 +159,11 @@ class AnnotationSelectionLifecycleTest {
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun withPhoto(block: (ApmDatabase, ScannedPhoto) -> Unit) {
-        val resolver = context.contentResolver
-        val name = "selection-session-${UUID.randomUUID()}.png"
-        val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/APMSelectionTest")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }))
-        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-        try {
-            bitmap.eraseColor(name.hashCode() or 0xff000000.toInt())
-            resolver.openOutputStream(uri).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, requireNotNull(it)) }
-        } finally { bitmap.recycle() }
-        resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
-        val photo = ScannedPhoto(uri.toString(), ContentUris.parseId(uri), sha(bytes), name, "image/png", bytes.size.toLong(), 1, null)
-        ApmDatabase(context).use { db ->
-            db.upsertAccessiblePhotos(listOf(photo))
-            try { block(db, photo) } finally {
-                db.removeTestPhoto(photo.photoId, photo.uri)
-                resolver.delete(uri, null, null)
+        PhotoWallFixtures(context).use { fixtures ->
+            val photo = fixtures.png(android.graphics.Color.BLUE, null, 64, 64)
+            ApmDatabase(context).use { db ->
+                db.upsertAccessiblePhotos(listOf(photo))
+                block(db, photo)
             }
         }
     }

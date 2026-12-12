@@ -2,11 +2,11 @@ package com.jinof.apm
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -14,7 +14,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun AnnotationTaskCard(task: AnnotationTaskProgress?, busy: Boolean, onStart: () -> Unit) {
-    var now by remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(task?.active, task?.startedAt) {
         now = SystemClock.elapsedRealtime()
         while (task?.active == true) {
@@ -26,7 +26,7 @@ internal fun AnnotationTaskCard(task: AnnotationTaskProgress?, busy: Boolean, on
         HorizontalDivider()
         AnnotationActionButton(
             label = "开始全量标注",
-            icon = Icons.Outlined.PhotoLibrary,
+            icon = ImageVector.vectorResource(R.drawable.ic_photo_library),
             onClick = onStart,
             enabled = !busy,
             modifier = Modifier.testTag("annotate_all"),
@@ -40,7 +40,7 @@ internal fun AnnotationTaskCard(task: AnnotationTaskProgress?, busy: Boolean, on
                 Text("已处理 ${task.completed}/$total · 成功 ${task.succeeded} · 失败 ${task.failed} · 跳过 ${task.skipped}",
                     modifier = Modifier.testTag("annotation_task_counts"), style = MaterialTheme.typography.bodyMedium)
                 if (total > 0) LinearProgressIndicator(
-                    progress = (task.completed.toFloat() / total).coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth(),
+                    progress = { (task.completed.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
                 )
             } else if (task.active) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -48,7 +48,7 @@ internal fun AnnotationTaskCard(task: AnnotationTaskProgress?, busy: Boolean, on
             Text("并发 ${task.activeBatches.size}/${task.concurrency}", modifier = Modifier.testTag("annotation_task_concurrency"))
             Text("每组最多 ${task.mergeCount} 张 · 正在处理 ${task.activePhotos.size} 张",
                 modifier = Modifier.testTag("annotation_task_batch"), style = MaterialTheme.typography.bodySmall)
-            Text("当前图片：${task.activePhotos.values.joinToString("、") { it.name }.ifBlank { if (task.active) "准备中" else "—" }}",
+            Text("当前图片：${task.activePhotos.values.joinToString("、").ifBlank { if (task.active) "准备中" else "—" }}",
                 modifier = Modifier.testTag("annotation_current_photo"), maxLines = 2, overflow = TextOverflow.Ellipsis)
             val eta = task.etaSeconds(now)
             val etaText = when {

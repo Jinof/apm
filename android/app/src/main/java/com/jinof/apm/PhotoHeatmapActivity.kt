@@ -8,44 +8,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -59,7 +30,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.Executors
 
 private const val EXTRA_HEATMAP_GRANULARITY = "photo_heatmap_granularity"
 private const val EXTRA_HEATMAP_START_DATE = "photo_heatmap_start_date"
@@ -73,21 +43,14 @@ internal fun Intent.putPhotoHeatmapSelection(selection: PhotoHeatmapSelection): 
     putExtra(EXTRA_HEATMAP_COUNT, selection.count)
 }
 
-internal fun Intent.photoHeatmapSelection(): PhotoHeatmapSelection? {
-    val granularity = getStringExtra(EXTRA_HEATMAP_GRANULARITY)
-        ?.let { runCatching { PhotoHeatmapGranularity.valueOf(it) }.getOrNull() }
-    val startDate = getStringExtra(EXTRA_HEATMAP_START_DATE)
-        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    val endDate = getStringExtra(EXTRA_HEATMAP_END_DATE)
-        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-    if (granularity == null || startDate == null || endDate == null) return null
-    return PhotoHeatmapSelection(
-        granularity = granularity,
-        startDate = startDate,
-        endDate = endDate,
-        count = getIntExtra(EXTRA_HEATMAP_COUNT, 0),
+internal fun Intent.photoHeatmapSelection(): PhotoHeatmapSelection? = runCatching {
+    PhotoHeatmapSelection(
+        PhotoHeatmapGranularity.valueOf(getStringExtra(EXTRA_HEATMAP_GRANULARITY) ?: return@runCatching null),
+        LocalDate.parse(getStringExtra(EXTRA_HEATMAP_START_DATE) ?: return@runCatching null),
+        LocalDate.parse(getStringExtra(EXTRA_HEATMAP_END_DATE) ?: return@runCatching null),
+        getIntExtra(EXTRA_HEATMAP_COUNT, 0),
     )
-}
+}.getOrNull()
 
 internal fun Context.observeHeatmapCalendar(onChange: () -> Unit): BroadcastReceiver {
     val receiver = object : BroadcastReceiver() {
@@ -105,59 +68,40 @@ internal fun Context.observeHeatmapCalendar(onChange: () -> Unit): BroadcastRece
 }
 
 class PhotoHeatmapActivity : ComponentActivity() {
-    private lateinit var database: ApmDatabase
-    private val executor = Executors.newSingleThreadExecutor()
-    private var data by mutableStateOf<PreparedHeatmap?>(null)
-    private var error by mutableStateOf<String?>(null)
+    private var revision by mutableIntStateOf(0)
     private lateinit var calendarReceiver: BroadcastReceiver
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableApmEdgeToEdge()
-        database = ApmDatabase(applicationContext)
-        calendarReceiver = observeHeatmapCalendar(::reloadPhotos)
+        calendarReceiver = observeHeatmapCalendar { revision++ }
         setContent {
+            val result by produceState<Result<PreparedHeatmap>?>(null, revision) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching { ApmDatabase(applicationContext).use { it.preparedHeatmap() } }
+                }
+            }
             ApmTheme {
-                PhotoHeatmapPage(
-                    data = data,
-                    loadError = error,
-                    onViewPhotos = { selection ->
-                        startActivity(
-                            Intent(this, MainActivity::class.java)
-                                .putPhotoHeatmapSelection(selection)
-                                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                        )
-                        finish()
-                    },
-                )
+                val error = if (result?.isFailure == true) "读取热力图失败" else null
+                PhotoHeatmapPage(result?.getOrNull(), error) { selection ->
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .putPhotoHeatmapSelection(selection)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    finish()
+                }
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        reloadPhotos()
+        revision++
     }
 
     override fun onDestroy() {
         unregisterReceiver(calendarReceiver)
-        executor.shutdownNow()
-        database.close()
         super.onDestroy()
     }
-
-    private fun reloadPhotos() {
-        executor.execute {
-            val result = runCatching { database.preparedHeatmap() }
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    data = result.getOrNull()
-                    error = result.exceptionOrNull()?.let { "读取热力图失败" }
-                }
-            }
-        }
-    }
-
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -215,12 +159,7 @@ internal fun PhotoHeatmapPage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        start = 6.dp,
-                        end = 6.dp,
-                        top = padding.calculateTopPadding() + 4.dp,
-                        bottom = padding.calculateBottomPadding() + 4.dp,
-                    )
+                    .padding(padding).padding(horizontal = 6.dp, vertical = 4.dp)
                     .testTag("photo_heatmap_page"),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -231,25 +170,17 @@ internal fun PhotoHeatmapPage(
                         granularity = it
                         selectedDay = null
                     },
-                    onPreviousYear = {
-                        chosenEndYear = endYear - 1
-                        selectedDay = null
-                    },
-                    onNextYear = {
-                        chosenEndYear = (endYear + 1).takeUnless { it == currentYear }
-                        selectedDay = null
-                    },
+                    onYearChange = { delta -> chosenEndYear = (endYear + delta).takeUnless { it == currentYear } },
                 )
-                if (heatmap != null) PhotoHeatmapContent(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    heatmap = heatmap,
-                    today = data.today,
-                    heatmapGranularity = granularity,
-                    selectedRange = selectedRange,
-                    onSelectRange = { selectedDay = it.startDate.toEpochDay() },
-                    onClearRange = { selectedDay = null },
-                    onViewPhotos = onViewPhotos,
-                )
+                if (heatmap != null) Column(
+                    Modifier.weight(1f).fillMaxWidth().testTag("photo_heatmap_content"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    AnnualPhotoCountHeatmap(Modifier.weight(1f).fillMaxWidth(), heatmap, granularity, data.today, selectedRange) {
+                        selectedDay = it.startDate.toEpochDay()
+                    }
+                    HeatmapFooter(selectedRange, { selectedDay = null }, onViewPhotos)
+                }
             }
         }
     }
@@ -260,8 +191,7 @@ private fun PhotoHeatmapTimeControls(
     yearsBack: Int,
     granularity: PhotoHeatmapGranularity,
     onGranularity: (PhotoHeatmapGranularity) -> Unit,
-    onPreviousYear: () -> Unit,
-    onNextYear: () -> Unit,
+    onYearChange: (Int) -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -272,10 +202,10 @@ private fun PhotoHeatmapTimeControls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(
-            onClick = onPreviousYear,
+            onClick = { onYearChange(-1) },
             modifier = Modifier.size(36.dp).testTag("heatmap_previous_year"),
         ) {
-            Icon(Icons.Outlined.ChevronLeft, contentDescription = "上一年")
+            Icon(ImageVector.vectorResource(R.drawable.ic_chevron_left), contentDescription = "上一年")
         }
         Text(
             if (yearsBack == 0) "最近一年" else "${yearsBack}年前",
@@ -283,26 +213,18 @@ private fun PhotoHeatmapTimeControls(
             modifier = Modifier.testTag("heatmap_year_label"),
         )
         IconButton(
-            onClick = onNextYear,
+            onClick = { onYearChange(1) },
             enabled = yearsBack > 0,
             modifier = Modifier.size(36.dp).testTag("heatmap_next_year"),
         ) {
-            Icon(Icons.Outlined.ChevronRight, contentDescription = "下一年")
+            Icon(ImageVector.vectorResource(R.drawable.ic_chevron_right), contentDescription = "下一年")
         }
         Spacer(Modifier.weight(1f))
         PhotoHeatmapGranularity.entries.forEach { option ->
             FilterChip(
                 selected = granularity == option,
                 onClick = { onGranularity(option) },
-                label = {
-                    Text(
-                        when (option) {
-                            PhotoHeatmapGranularity.DAY -> "日"
-                            PhotoHeatmapGranularity.WEEK -> "周"
-                            PhotoHeatmapGranularity.MONTH -> "月"
-                        },
-                    )
-                },
+                label = { Text(option.label) },
                 modifier = Modifier
                     .height(32.dp)
                     .testTag("heatmap_granularity_${option.name.lowercase()}"),
@@ -312,60 +234,42 @@ private fun PhotoHeatmapTimeControls(
 }
 
 @Composable
-internal fun PhotoHeatmapContent(
-    modifier: Modifier = Modifier,
-    heatmap: PhotoHeatmapYear,
-    today: LocalDate,
-    heatmapGranularity: PhotoHeatmapGranularity,
+private fun HeatmapFooter(
     selectedRange: PhotoHeatmapSelection?,
-    onSelectRange: (PhotoHeatmapSelection) -> Unit,
     onClearRange: () -> Unit,
     onViewPhotos: (PhotoHeatmapSelection) -> Unit,
 ) {
-    Column(
-        modifier = modifier.fillMaxSize().testTag("photo_heatmap_content"),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    val footerStyle = MaterialTheme.typography.labelSmall
+    val footerHeight = maxOf(48.dp, with(LocalDensity.current) { footerStyle.lineHeight.toDp() * 2 + 8.dp })
+    Row(
+        modifier = Modifier.fillMaxWidth().height(footerHeight).testTag("heatmap_selection_footer"),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnnualPhotoCountHeatmap(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            heatmap = heatmap,
-            granularity = heatmapGranularity,
-            today = today,
-            selectedRange = selectedRange,
-            onSelectRange = onSelectRange,
-        )
-        val footerStyle = MaterialTheme.typography.labelSmall
-        val footerHeight = maxOf(48.dp, with(LocalDensity.current) { footerStyle.lineHeight.toDp() * 2 + 8.dp })
-        Row(
-            modifier = Modifier.fillMaxWidth().height(footerHeight).testTag("heatmap_selection_footer"),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (selectedRange != null) {
-                Text(
-                    "已选 ${heatmapSelectionLabel(selectedRange)} · ${selectedRange.count} 张照片",
-                    style = footerStyle,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("selected_photo_range_summary"),
-                )
-                TextButton(
-                    onClick = onClearRange,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.testTag("clear_photo_range"),
-                ) {
-                    Text("清除选择")
-                }
-                FilledTonalButton(
-                    onClick = { onViewPhotos(selectedRange) },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.testTag("view_selected_photos"),
-                ) {
-                    Text("查看照片")
-                }
+        if (selectedRange != null) {
+            Text(
+                "已选 ${heatmapSelectionLabel(selectedRange)} · ${selectedRange.count} 张照片",
+                style = footerStyle,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("selected_photo_range_summary"),
+            )
+            TextButton(
+                onClick = onClearRange,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.testTag("clear_photo_range"),
+            ) {
+                Text("清除选择")
+            }
+            FilledTonalButton(
+                onClick = { onViewPhotos(selectedRange) },
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier.testTag("view_selected_photos"),
+            ) {
+                Text("查看照片")
             }
         }
     }
@@ -397,7 +301,7 @@ private fun AnnualPhotoCountHeatmap(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "${heatmapUnitLabel(granularity)}最多 ${heatmap.maxCount(granularity)} 张",
+                "单${granularity.label}最多 ${heatmap.maxCount(granularity)} 张",
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -461,12 +365,6 @@ private fun GitHubHeatmapGuide() {
 private val heatmapColors = listOf(
     Color(0xFFF0F0F0), Color(0xFF9BE9A8), Color(0xFF40C463), Color(0xFF30A14E), Color(0xFF216E39),
 )
-
-private fun heatmapUnitLabel(granularity: PhotoHeatmapGranularity): String = when (granularity) {
-    PhotoHeatmapGranularity.DAY -> "单日"
-    PhotoHeatmapGranularity.WEEK -> "单周"
-    PhotoHeatmapGranularity.MONTH -> "单月"
-}
 
 private val heatmapMonthFormat = DateTimeFormatter.ofPattern("yyyy年M月", Locale.CHINA)
 private val heatmapMonthDayFormat = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)

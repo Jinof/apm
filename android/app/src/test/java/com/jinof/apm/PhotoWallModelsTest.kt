@@ -87,28 +87,22 @@ class PhotoWallModelsTest {
 
     @Test
     fun buildsSundayFirstAnnualDayGridWithEveryDateAndGitHubLevels() {
-        val photos = buildList {
-            add(card("one", captured(2026, 1, 1, 9)))
-            repeat(2) { add(card("two-$it", captured(2026, 8, 2, 9 + it))) }
-            repeat(4) { add(card("four-$it", captured(2026, 12, 31, 9 + it))) }
-            repeat(5) { add(card("before-$it", captured(2025, 12, 31, 9 + it))) }
-            repeat(5) { add(card("after-$it", captured(2027, 1, 1, 9 + it))) }
-            add(card("unknown", null))
-        }
-
-        val heatmap = PhotoWallOrganizer.heatmap(2026, photos, zoneId)
+        val heatmap = annual(
+            "2026-01-01" to 1, "2026-08-02" to 2, "2026-12-31" to 4,
+            "2025-12-31" to 5, "2027-01-01" to 5,
+        )
 
         assertEquals(371, heatmap.dayCells.size)
-        assertEquals(365, heatmap.dayCells.count(PhotoHeatmapDayCell::inRange))
-        assertEquals(LocalDate.of(2025, 12, 28), heatmap.dayCells.first().date)
-        assertEquals(LocalDate.of(2027, 1, 2), heatmap.dayCells.last().date)
+        assertEquals(365, heatmap.dayCells.count(PhotoHeatmapCell::inRange))
+        assertEquals(LocalDate.of(2025, 12, 28), heatmap.dayCells.first().startDate)
+        assertEquals(LocalDate.of(2027, 1, 2), heatmap.dayCells.last().startDate)
         assertEquals(53, heatmap.weekCount)
         assertEquals(12, heatmap.monthCells.size)
         assertEquals(12, heatmap.monthLabels.size)
         assertEquals(53, heatmap.monthLabels.sumOf(PhotoHeatmapMonthLabel::spanWeeks))
         assertEquals(7, heatmap.totalCount)
         assertEquals(4, heatmap.maxDayCount)
-        val days = heatmap.dayCells.associateBy(PhotoHeatmapDayCell::date)
+        val days = heatmap.dayCells.associateBy(PhotoHeatmapCell::startDate)
         assertEquals(1, days.getValue(LocalDate.of(2026, 1, 1)).count)
         assertEquals(2, days.getValue(LocalDate.of(2026, 8, 2)).count)
         assertEquals(4, days.getValue(LocalDate.of(2026, 12, 31)).count)
@@ -124,16 +118,10 @@ class PhotoWallModelsTest {
 
     @Test
     fun aggregatesSundayWeeksExactlyAndClipsBoundaryWeeksToTheYear() {
-        val photos = buildList {
-            repeat(2) { add(card("jan1-$it", captured(2026, 1, 1, 9 + it))) }
-            add(card("jan3", captured(2026, 1, 3, 9)))
-            add(card("jan4", captured(2026, 1, 4, 9)))
-            repeat(4) { add(card("dec31-$it", captured(2026, 12, 31, 9 + it))) }
-            repeat(5) { add(card("outside-before-$it", captured(2025, 12, 31, 9 + it))) }
-            repeat(5) { add(card("outside-after-$it", captured(2027, 1, 1, 9 + it))) }
-        }
-
-        val heatmap = PhotoWallOrganizer.heatmap(2026, photos, zoneId)
+        val heatmap = annual(
+            "2026-01-01" to 2, "2026-01-03" to 1, "2026-01-04" to 1,
+            "2026-12-31" to 4, "2025-12-31" to 5, "2027-01-01" to 5,
+        )
 
         assertEquals(53, heatmap.weekCells.size)
         assertEquals(LocalDate.of(2026, 1, 1), heatmap.weekCells.first().startDate)
@@ -149,19 +137,14 @@ class PhotoWallModelsTest {
         assertEquals(8, heatmap.totalCount)
         val leapYear = PhotoWallOrganizer.heatmap(2028, emptyList(), zoneId)
         assertEquals(54, leapYear.weekCount)
-        assertEquals(366, leapYear.dayCells.count(PhotoHeatmapDayCell::inRange))
+        assertEquals(366, leapYear.dayCells.count(PhotoHeatmapCell::inRange))
     }
 
     @Test
     fun aggregatesAllTwelveMonthsWithModeRelativeLevels() {
-        val photos = buildList {
-            add(card("jan", captured(2026, 1, 5, 9)))
-            repeat(3) { add(card("aug-$it", captured(2026, 8, 15, 9 + it))) }
-            repeat(4) { add(card("dec-$it", captured(2026, 12, 20, 9 + it))) }
-            add(card("outside", captured(2025, 12, 31, 9)))
-        }
-
-        val heatmap = PhotoWallOrganizer.heatmap(2026, photos, zoneId)
+        val heatmap = annual(
+            "2026-01-05" to 1, "2026-08-15" to 3, "2026-12-20" to 4, "2025-12-31" to 1,
+        )
 
         assertEquals(12, heatmap.monthCells.size)
         assertEquals(1, heatmap.monthCells[0].count)
@@ -205,9 +188,9 @@ class PhotoWallModelsTest {
             today to 3, today.plusDays(1) to 200,
         ))
         assertEquals(365, model.dayCells.count { it.inRange })
-        assertEquals(first, model.dayCells.first { it.inRange }.date)
-        assertEquals(today, model.dayCells.last { it.inRange }.date)
-        assertEquals(today, model.dayCells.takeLast(7)[3].date)
+        assertEquals(first, model.dayCells.first { it.inRange }.startDate)
+        assertEquals(today, model.dayCells.last { it.inRange }.startDate)
+        assertEquals(today, model.dayCells.takeLast(7)[3].startDate)
         assertTrue(model.dayCells.takeLast(3).all { !it.inRange && it.count == 0 })
         assertEquals(6, model.totalCount)
         assertEquals(3, model.maxDayCount)
@@ -235,7 +218,7 @@ class PhotoWallModelsTest {
                 assertEquals(endYear, heatmapEndYear(today, window.start))
                 assertEquals(endYear, heatmapEndYear(today, window.endInclusive))
                 val empty = PhotoWallOrganizer.heatmap(window, emptyMap())
-                assertEquals(window.endInclusive, empty.dayCells.takeLast(7).last { it.inRange }.date)
+                assertEquals(window.endInclusive, empty.dayCells.takeLast(7).last { it.inRange }.startDate)
                 assertEquals(0, empty.totalCount)
                 nextStart = window.start
             }
@@ -276,17 +259,28 @@ class PhotoWallModelsTest {
         assertEquals(14, model.totalCount)
     }
 
-    private fun captured(year: Int, month: Int, day: Int, hour: Int): Long =
-        ZonedDateTime.of(year, month, day, hour, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+    @Test
+    fun heatLevelsDoNotOverflowWhenCountsAreLarge() {
+        val end = LocalDate.of(2026, 12, 31)
+        val counts = mapOf(end to 900_000_000, end.minusDays(1) to 225_000_001)
+        val heatmap = PhotoWallOrganizer.heatmap(heatmapWindow(end), counts)
+        assertEquals(1_125_000_001, heatmap.totalCount)
+        assertEquals(2, heatmap.dayCells.single { it.startDate == end.minusDays(1) }.level)
+        assertEquals(4, heatmap.weekCells.last().level)
+        assertEquals(4, heatmap.monthCells.last().level)
+    }
+
+    private fun annual(vararg counts: Pair<String, Int>): PhotoHeatmapYear {
+        val photos = counts.flatMap { (day, count) ->
+            List(count) { i ->
+                val time = LocalDate.parse(day).atTime(9 + i, 0).atZone(zoneId)
+                card("$day-$i", time.toInstant().toEpochMilli())
+            }
+        }
+        return PhotoWallOrganizer.heatmap(2026, photos + card("unknown", null), zoneId)
+    }
 
     private fun card(id: String, dateTakenMillis: Long?) = GalleryPhotoCard(
-        photoId = id,
-        uri = "content://apm.test/$id",
-        displayName = "$id.jpg",
-        dateTakenMillis = dateTakenMillis,
-        annotation = null,
-        modelName = null,
-        promptVersion = null,
-        annotatedAt = null,
+        id, "content://apm.test/$id", "$id.jpg", dateTakenMillis,
     )
 }

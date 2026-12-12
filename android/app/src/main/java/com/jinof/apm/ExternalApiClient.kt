@@ -61,6 +61,7 @@ internal class ExternalApiClient(candidateConfig: InferenceConfig, readTimeoutMi
 }
 
 private class ProviderHttp(private val config: InferenceConfig, private val readTimeoutMillis: Int) : java.io.Closeable {
+    private val local = EndpointPolicy.isLocalNetwork(config)
     private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
     private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
     init { require(readTimeoutMillis in 1..180_000) }
@@ -73,7 +74,7 @@ private class ProviderHttp(private val config: InferenceConfig, private val read
     fun request(address: String, body: JSONObject? = null): JSONObject {
         if (closed.get() || Thread.currentThread().isInterrupted) throw InterruptedException()
         val url = URL(address)
-        val connection = (if (EndpointPolicy.isLocalNetwork(config)) {
+        val connection = (if (local) {
             url.openConnection(Proxy.NO_PROXY)
         } else {
             url.openConnection()

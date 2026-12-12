@@ -2,7 +2,7 @@ package com.jinof.apm
 
 data class ActiveAnnotationBatch(val photos: Map<String, String>, val startedAt: Long)
 
-data class ActiveAnnotationPhoto(val name: String, val startedAt: Long)
+private val unsafeNameChars = Regex("[\r\n\t]")
 
 /** A memory-only projection; timestamps are monotonic milliseconds, never wall-clock dates. */
 data class AnnotationTaskProgress(
@@ -22,11 +22,8 @@ data class AnnotationTaskProgress(
     val logs: List<String> = emptyList(),
 ) {
     init { require(concurrency in 1..8 && mergeCount in 1..8) }
-    val activePhotos = activeBatches.values.flatMap { batch ->
-        batch.photos.map { (id, name) -> id to ActiveAnnotationPhoto(name, batch.startedAt) }
-    }.toMap()
+    val activePhotos = buildMap { activeBatches.values.forEach { putAll(it.photos) } }
     val currentPhotoId: String? get() = activePhotos.keys.firstOrNull()
-    val currentPhotoName: String? get() = activePhotos.values.firstOrNull()?.name
     val activePhotoIds: Set<String> get() = activePhotos.keys
     val active: Boolean get() = finishedAt == null
     val completed: Int get() = succeeded + failed
@@ -51,7 +48,7 @@ data class AnnotationTaskProgress(
     fun startBatch(photos: List<PendingPhoto>, now: Long): AnnotationTaskProgress {
         require(photos.size in 1..mergeCount && photos.map { it.photoId }.distinct().size == photos.size)
         check(active && activeBatches.size < concurrency && photos.none { it.photoId in activePhotos })
-        val names = photos.associate { it.photoId to it.displayName.replace(Regex("[\\r\\n\\t]"), " ").take(120) }
+        val names = photos.associate { it.photoId to it.displayName.replace(unsafeNameChars, " ").take(120) }
         return copy(phase = "标注中", activeBatches = activeBatches + (photos.first().photoId to ActiveAnnotationBatch(names, now)))
             .log("开始 · ${photos.size} 张 · ${names.values.first()}", now)
     }

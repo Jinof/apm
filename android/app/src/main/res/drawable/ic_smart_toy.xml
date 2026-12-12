@@ -1,0 +1,6 @@
+<!-- AndroidX Material Icons Outlined, Apache-2.0. Converted to VectorDrawable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF000000" android:pathData="M20 9 V7 c0 -1.1 -0.9 -2 -2 -2 h-3 c0 -1.66 -1.34 -3 -3 -3 S9 3.34 9 5 H6 C4.9 5 4 5.9 4 7 v2 c-1.66 0 -3 1.34 -3 3 s1.34 3 3 3 v4 c0 1.1 0.9 2 2 2 h12 c1.1 0 2 -0.9 2 -2 v-4 c1.66 0 3 -1.34 3 -3 S21.66 9 20 9 Z M18 19 L6 19 V7 h12 V19 Z M9 13 c-0.83 0 -1.5 -0.67 -1.5 -1.5 S8.17 10 9 10 s1.5 0.67 1.5 1.5 S9.83 13 9 13 Z M16.5 11.5 c0 0.83 -0.67 1.5 -1.5 1.5 s-1.5 -0.67 -1.5 -1.5 S14.17 10 15 10 S16.5 10.67 16.5 11.5 Z M8 15 h8 v2 H8 V15 Z" />
+</vector>

@@ -17,25 +17,12 @@ data class PhotoViewerTransform(
 )
 
 object PhotoViewerNavigator {
-    fun items(photos: List<GalleryPhotoCard>): List<PhotoViewerItem> = photos
-        .distinctBy(GalleryPhotoCard::photoId)
-        .map { photo ->
-            PhotoViewerItem(
-                photoId = photo.photoId,
-                uri = photo.uri,
-                displayName = photo.displayName,
-                dateTakenMillis = photo.dateTakenMillis,
-            )
+    fun selectedIndex(photos: List<PhotoViewerItem>, requestedPhotoId: String, requestedUri: String): Int {
+        if (requestedPhotoId.isNotBlank()) {
+            val byId = photos.indexOfFirst { it.photoId == requestedPhotoId }
+            if (byId >= 0) return byId
         }
-
-    fun selectedIndex(
-        photos: List<PhotoViewerItem>,
-        requestedPhotoId: String,
-        requestedUri: String,
-    ): Int = photos.indexOfFirst { photo ->
-        requestedPhotoId.isNotBlank() && photo.photoId == requestedPhotoId
-    }.takeIf { it >= 0 } ?: photos.indexOfFirst { photo ->
-        requestedUri.isNotBlank() && photo.uri == requestedUri
+        return if (requestedUri.isBlank()) -1 else photos.indexOfFirst { it.uri == requestedUri }
     }
 
     fun previous(index: Int, size: Int): Int = (index - 1).coerceInValidRange(size)
@@ -52,23 +39,14 @@ object PhotoViewerTransformPolicy {
     const val MIN_SCALE = 1f
     const val MIN_MAX_SCALE = 5f
 
-    fun maximumScale(
-        viewportWidth: Float,
-        viewportHeight: Float,
-        imageWidth: Float,
-        imageHeight: Float,
-    ): Float {
-        if (
-            viewportWidth <= 0f ||
-            viewportHeight <= 0f ||
-            imageWidth <= 0f ||
-            imageHeight <= 0f
-        ) {
-            return MIN_MAX_SCALE
-        }
-        val fitScale = min(viewportWidth / imageWidth, viewportHeight / imageHeight)
-        return max(MIN_MAX_SCALE, 1f / fitScale)
-    }
+    private fun fit(width: Float, height: Float, imageWidth: Float, imageHeight: Float) =
+        if (width <= 0f || height <= 0f || imageWidth <= 0f || imageHeight <= 0f) 0f
+        else min(width / imageWidth, height / imageHeight)
+
+    private fun maximumScale(fit: Float) = if (fit > 0f) max(MIN_MAX_SCALE, 1f / fit) else MIN_MAX_SCALE
+
+    fun maximumScale(viewportWidth: Float, viewportHeight: Float, imageWidth: Float, imageHeight: Float) =
+        maximumScale(fit(viewportWidth, viewportHeight, imageWidth, imageHeight))
 
     fun update(
         current: PhotoViewerTransform,
@@ -80,39 +58,17 @@ object PhotoViewerTransformPolicy {
         imageWidth: Float,
         imageHeight: Float,
     ): PhotoViewerTransform {
-        val maximumScale = maximumScale(
-            viewportWidth = viewportWidth,
-            viewportHeight = viewportHeight,
-            imageWidth = imageWidth,
-            imageHeight = imageHeight,
-        )
-        val scale = (current.scale * zoomChange).coerceIn(MIN_SCALE, maximumScale)
-        if (
-            viewportWidth <= 0f ||
-            viewportHeight <= 0f ||
-            imageWidth <= 0f ||
-            imageHeight <= 0f
-        ) {
-            return PhotoViewerTransform(scale = scale)
+        val fit = fit(viewportWidth, viewportHeight, imageWidth, imageHeight)
+        val scale = (current.scale * zoomChange).coerceIn(MIN_SCALE, maximumScale(fit))
+        if (fit == 0f) return PhotoViewerTransform(scale)
+        fun pan(offset: Float, image: Float, viewport: Float): Float {
+            val limit = (image * fit * scale - viewport) / 2f
+            return if (limit <= 0f) 0f else offset.coerceIn(-limit, limit)
         }
-
-        val fitScale = min(viewportWidth / imageWidth, viewportHeight / imageHeight)
-        val scaledWidth = imageWidth * fitScale * scale
-        val scaledHeight = imageHeight * fitScale * scale
-        val maxOffsetX = max(0f, (scaledWidth - viewportWidth) / 2f)
-        val maxOffsetY = max(0f, (scaledHeight - viewportHeight) / 2f)
         return PhotoViewerTransform(
-            scale = scale,
-            offsetX = if (maxOffsetX == 0f) {
-                0f
-            } else {
-                (current.offsetX + panX).coerceIn(-maxOffsetX, maxOffsetX)
-            },
-            offsetY = if (maxOffsetY == 0f) {
-                0f
-            } else {
-                (current.offsetY + panY).coerceIn(-maxOffsetY, maxOffsetY)
-            },
+            scale,
+            pan(current.offsetX + panX, imageWidth, viewportWidth),
+            pan(current.offsetY + panY, imageHeight, viewportHeight),
         )
     }
 }

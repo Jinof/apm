@@ -142,9 +142,13 @@ class CatalogHeatmapTest {
                     exif.saveAttributes()
                 }
                 context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                val hash = context.fixtureHash(uri)
                 repeat(2) {
                     val report = scanner.scanSelected(listOf(uri, uri)) { _, _, _ -> }
                     assertTrue(report.scan.errors.toString(), report.scan.errors.isEmpty())
+                    assertEquals(listOf(hash), report.photoIds)
+                    assertEquals(1, report.scan.hashed)
+                    assertEquals(0, report.scan.reused)
                 }
                 assertNotNull("The provider should report the fixture's dated, offset-aware EXIF", db.galleryPhotos().single().dateTakenMillis)
                 assertEquals(1, db.preparedHeatmap(zone, asOf).byEndYear.values.sumOf { it.totalCount })

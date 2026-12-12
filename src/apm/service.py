@@ -42,41 +42,24 @@ def tag_photos(
     if limit is not None and limit < 1:
         raise ValueError("limit 必须大于 0")
 
-    provenance_filter = ""
-    parameters: list[object] = []
-    if not force:
-        provenance_filter = """
-            AND NOT EXISTS (
-                SELECT 1
-                FROM photo_annotations AS annotation
-                WHERE annotation.photo_id = asset.id
-                  AND annotation.model_provider = ?
-                  AND annotation.model_name = ?
-                  AND annotation.prompt_version = ?
-            )
-        """
-        parameters.extend((client.provider, client.model, client.prompt_version))
-    limit_clause = ""
-    if limit is not None:
-        limit_clause = " LIMIT ?"
-        parameters.append(limit)
-
     rows = connection.execute(
-        f"""
+        """
         SELECT asset.id AS photo_id, MIN(location.path) AS path
         FROM photo_assets AS asset
         JOIN photo_locations AS location ON location.photo_id = asset.id
-        WHERE location.present = 1
-        {provenance_filter}
+        WHERE location.present = 1 AND (? OR NOT EXISTS (
+            SELECT 1 FROM photo_annotations
+            WHERE photo_id = asset.id AND model_provider = ?
+              AND model_name = ? AND prompt_version = ?
+        ))
         GROUP BY asset.id
-        ORDER BY asset.discovered_at ASC, asset.id ASC
-        {limit_clause}
+        ORDER BY asset.discovered_at, asset.id
+        LIMIT ?
         """,
-        parameters,
+        (force, client.provider, client.model, client.prompt_version, limit or -1),
     ).fetchall()
 
     errors: list[TagError] = []
-    annotated = 0
     for row in rows:
         photo_id = row["photo_id"]
         image_path = Path(row["path"])
@@ -100,7 +83,5 @@ def tag_photos(
             )
         except (ModelError, OSError, sqlite3.DatabaseError) as error:
             errors.append(TagError(photo_id, str(image_path), str(error)))
-            continue
-        annotated += 1
 
-    return TagReport(selected=len(rows), annotated=annotated, errors=tuple(errors))
+    return TagReport(selected=len(rows), annotated=len(rows) - len(errors), errors=tuple(errors))

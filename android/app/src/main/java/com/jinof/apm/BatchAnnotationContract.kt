@@ -20,13 +20,11 @@ ${AnnotationContract.prompt()}"""
 
     fun schema(count: Int): JSONObject {
         require(count in 1..8)
-        val item = JSONObject().put("type", "object").put("properties", JSONObject()
-            .put("slot", JSONObject().put("type", "integer").put("minimum", 1).put("maximum", count))
-            .put("annotation", AnnotationContract.schema()))
-            .put("required", JSONArray(listOf("slot", "annotation"))).put("additionalProperties", false)
-        return JSONObject().put("type", "object").put("properties", JSONObject()
-            .put("photos", JSONObject().put("type", "array").put("minItems", count).put("maxItems", count).put("items", item)))
-            .put("required", JSONArray(listOf("photos"))).put("additionalProperties", false)
+        val item = objectSchema(
+            "slot" to JSONObject().put("type", "integer").put("minimum", 1).put("maximum", count),
+            "annotation" to AnnotationContract.schema(),
+        )
+        return objectSchema("photos" to arraySchema(item, count).put("minItems", count))
     }
 
     fun parse(value: JSONObject, count: Int): List<PhotoAnnotation> {

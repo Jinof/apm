@@ -6,36 +6,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.foundation.pager.PagerSnapDistance
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.key
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -72,10 +49,16 @@ private data class DockTransition(val from: DockDestination, val to: DockDestina
     }
 }
 
-internal enum class DockDestination(val label: String) {
-    ALBUM("相册"),
-    HEATMAP("热力图"),
-    AGENT("Agent"),
+private fun DockTransition?.selectedAt(page: Int) =
+    if (this == null) DockDestination.entries[page] else if (page == to.ordinal) to else from
+
+internal enum class DockDestination(val label: String, val description: String) {
+    ALBUM("相册", "相册首页"),
+    HEATMAP("热力图", "年度热力图"),
+    AGENT("Agent", "Agent");
+
+    val pageTag = "dock_page_swipe_${name.lowercase()}"
+    val tag = "dock_${name.lowercase()}"
 }
 
 internal fun Context.openDockDestination(destination: DockDestination, showAgentSettings: Boolean = false) {
@@ -124,16 +107,13 @@ internal fun AppDockPager(
                     if (previous == null && pagerState.isScrollInProgress) {
                         snapshotFlow { pagerState.isScrollInProgress }.first { !it }
                     }
-                    val from = previous?.let { if (pagerState.currentPage == it.to.ordinal) it.to else it.from }
-                        ?: destinations[pagerState.currentPage]
-                    navigationState.transition = DockTransition(from, destination)
+                    navigationState.transition = DockTransition(previous.selectedAt(pagerState.currentPage), destination)
                 }
             }
         }
     }
     val transition = navigationState.transition
-    val selected = transition?.let { if (pagerState.currentPage == it.to.ordinal) it.to else it.from }
-        ?: destinations[pagerState.currentPage]
+    val selected = transition.selectedAt(pagerState.currentPage)
 
     // Start after composition has installed the endpoint keys in the pager.
     // A new tap cancels this effect and installs its own endpoint pair.
@@ -167,12 +147,7 @@ internal fun AppDockPager(
         modifier = Modifier.testTag("dock_pager_host"),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            AppBottomDock(
-                selected = selected,
-                onNavigate = navigate,
-            )
-        },
+        bottomBar = { AppBottomDock(selected, navigate) },
     ) { padding ->
         HorizontalPager(
             state = pagerState,
@@ -204,7 +179,7 @@ internal fun AppDockPager(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .testTag(destination.pageTestTag())
+                    .testTag(destination.pageTag)
                     .semantics {
                         contentDescription = "${destination.label}页面，左右滑动平滑切换 Dock 页面"
                     },
@@ -237,36 +212,18 @@ internal fun AppBottomDock(
                 icon = {
                     Icon(
                         imageVector = when (destination) {
-                            DockDestination.ALBUM -> Icons.Outlined.PhotoLibrary
-                            DockDestination.HEATMAP -> Icons.Outlined.GridView
-                            DockDestination.AGENT -> Icons.Outlined.SmartToy
+                            DockDestination.ALBUM -> ImageVector.vectorResource(R.drawable.ic_photo_library)
+                            DockDestination.HEATMAP -> ImageVector.vectorResource(R.drawable.ic_grid_view)
+                            DockDestination.AGENT -> ImageVector.vectorResource(R.drawable.ic_smart_toy)
                         },
-                        contentDescription = destination.contentDescription(),
+                        contentDescription = destination.description,
                     )
                 },
                 label = { Text(destination.label) },
                 modifier = Modifier
-                    .testTag(destination.testTag())
-                    .semantics { contentDescription = destination.contentDescription() },
+                    .testTag(destination.tag)
+                    .semantics { contentDescription = destination.description },
             )
         }
     }
-}
-
-private fun DockDestination.pageTestTag(): String = when (this) {
-    DockDestination.ALBUM -> "dock_page_swipe_album"
-    DockDestination.HEATMAP -> "dock_page_swipe_heatmap"
-    DockDestination.AGENT -> "dock_page_swipe_agent"
-}
-
-private fun DockDestination.testTag(): String = when (this) {
-    DockDestination.ALBUM -> "dock_album"
-    DockDestination.HEATMAP -> "dock_heatmap"
-    DockDestination.AGENT -> "dock_agent"
-}
-
-private fun DockDestination.contentDescription(): String = when (this) {
-    DockDestination.ALBUM -> "相册首页"
-    DockDestination.HEATMAP -> "年度热力图"
-    DockDestination.AGENT -> "Agent"
 }

@@ -9,7 +9,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
-import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 internal const val ALBUM_COLUMNS = 5
@@ -49,9 +48,9 @@ internal class PhotoWallScrollRange(
 }
 
 enum class PhotoHeatmapGranularity(val label: String) {
-    DAY("每天"),
-    WEEK("每周"),
-    MONTH("每月"),
+    DAY("日"),
+    WEEK("周"),
+    MONTH("月"),
 }
 
 data class PhotoDayGroup(
@@ -63,34 +62,18 @@ internal const val HEATMAP_COLUMNS = 7
 
 internal val heatmapDayFormat = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.CHINA)
 
-sealed interface PhotoHeatmapCell {
-    val startDate: LocalDate
-    val endDate: LocalDate
-    val count: Int
-    val level: Int
-    val inRange: Boolean get() = true
+data class PhotoHeatmapCell(
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val count: Int,
+    val level: Int,
+    val inRange: Boolean = true,
+) {
     fun asSelection(granularity: PhotoHeatmapGranularity) =
         PhotoHeatmapSelection(granularity, startDate, endDate, count)
 }
 
-data class PhotoHeatmapDayCell(
-    val date: LocalDate,
-    override val count: Int,
-    override val level: Int,
-    override val inRange: Boolean,
-) : PhotoHeatmapCell {
-    override val startDate get() = date
-    override val endDate get() = date
-    val dateLabel = date.format(heatmapDayFormat)
-    val description = "$dateLabel，${count}张照片，热度${level}级"
-}
-
-data class PhotoHeatmapPeriodCell(
-    override val startDate: LocalDate,
-    override val endDate: LocalDate,
-    override val count: Int,
-    override val level: Int,
-) : PhotoHeatmapCell
+private fun LocalDate.monthIndex(first: LocalDate) = (year - first.year) * 12 + monthValue - first.monthValue
 
 data class PhotoHeatmapMonthLabel(
     val month: YearMonth,
@@ -109,9 +92,9 @@ internal fun heatmapEndYear(today: LocalDate, date: LocalDate): Int =
 data class PhotoHeatmapYear(
     val window: ClosedRange<LocalDate>,
     val gridStart: LocalDate,
-    val dayCells: List<PhotoHeatmapDayCell>,
-    val weekCells: List<PhotoHeatmapPeriodCell>,
-    val monthCells: List<PhotoHeatmapPeriodCell>,
+    val dayCells: List<PhotoHeatmapCell>,
+    val weekCells: List<PhotoHeatmapCell>,
+    val monthCells: List<PhotoHeatmapCell>,
     val monthLabels: List<PhotoHeatmapMonthLabel>,
     val totalCount: Int,
     val maxDayCount: Int,
@@ -133,11 +116,7 @@ data class PhotoHeatmapYear(
         return when (granularity) {
             PhotoHeatmapGranularity.DAY -> day
             PhotoHeatmapGranularity.WEEK -> weekCells[slot / HEATMAP_COLUMNS]
-            PhotoHeatmapGranularity.MONTH -> {
-                val first = window.start
-                val monthIndex = (day.date.year - first.year) * 12 + day.date.monthValue - first.monthValue
-                monthCells[monthIndex]
-            }
+            PhotoHeatmapGranularity.MONTH -> monthCells[day.startDate.monthIndex(window.start)]
         }
     }
 
@@ -160,9 +139,7 @@ data class PhotoHeatmapSelection(
     val endDate: LocalDate,
     val count: Int,
 ) {
-    fun contains(date: LocalDate?): Boolean = date != null &&
-        !date.isBefore(startDate) &&
-        !date.isAfter(endDate)
+    fun contains(date: LocalDate?) = date != null && date >= startDate && date <= endDate
 }
 
 object PhotoWallOrganizer {
@@ -185,119 +162,65 @@ object PhotoWallOrganizer {
         return "从 $first - $last 共 ${ChronoUnit.DAYS.between(first, last) + 1} 天"
     }
 
-    fun groupByDay(
-        photos: List<GalleryPhotoCard>,
-        zoneId: ZoneId,
-    ): List<PhotoDayGroup> {
-        val ordered = photos
-            .distinctBy(GalleryPhotoCard::photoId)
-            .sortedWith(captureOrder)
-        val groups = linkedMapOf<LocalDate?, MutableList<GalleryPhotoCard>>()
-        ordered.forEach { photo ->
-            val date = photo.dateTakenMillis?.let { captureMillis ->
-                Instant.ofEpochMilli(captureMillis).atZone(zoneId).toLocalDate()
-            }
-            groups.getOrPut(date) { mutableListOf() } += photo
-        }
-        return groups.map { (date, groupedPhotos) -> PhotoDayGroup(date, groupedPhotos) }
-    }
+    fun groupByDay(photos: List<GalleryPhotoCard>, zoneId: ZoneId): List<PhotoDayGroup> =
+        photos.distinctBy(GalleryPhotoCard::photoId).sortedWith(captureOrder)
+            .groupBy { photo -> photo.dateTakenMillis?.let { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() } }
+            .map { (date, group) -> PhotoDayGroup(date, group) }
 
-    fun heatmap(
-        year: Int,
-        photos: List<GalleryPhotoCard>,
-        zoneId: ZoneId,
-    ): PhotoHeatmapYear {
-        val counts = groupByDay(photos, zoneId)
-            .mapNotNull { group -> group.date?.takeIf { it.year == year }?.let { it to group.photos.size } }
-            .toMap()
-        return heatmap(heatmapWindow(LocalDate.of(year, 12, 31)), counts)
+    fun heatmap(year: Int, photos: List<GalleryPhotoCard>, zoneId: ZoneId): PhotoHeatmapYear {
+        val counts = groupByDay(photos, zoneId).mapNotNull { group -> group.date?.let { it to group.photos.size } }
+        return heatmap(heatmapWindow(LocalDate.of(year, 12, 31)), counts.toMap())
     }
 
     internal fun heatmap(window: ClosedRange<LocalDate>, counts: Map<LocalDate, Int>): PhotoHeatmapYear {
         val first = window.start
         val last = window.endInclusive
-        val visibleCounts = counts.filterKeys { it in window }
-        val maxDayCount = visibleCounts.values.maxOrNull() ?: 0
         val gridStart = first.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-        val gridEnd = last.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
-        val dayCellCount = ChronoUnit.DAYS.between(gridStart, gridEnd).toInt() + 1
-        val dayCells = List(dayCellCount) { offset ->
-            val date = gridStart.plusDays(offset.toLong())
-            val count = visibleCounts[date] ?: 0
-            PhotoHeatmapDayCell(
-                date = date,
-                count = count,
-                level = discreteHeatLevel(count, maxDayCount),
-                inRange = date in window,
-            )
+        val base = gridStart.toEpochDay()
+        fun slot(day: LocalDate) = (day.toEpochDay() - base).toInt()
+        val weeks = IntArray(slot(last) / HEATMAP_COLUMNS + 1)
+        val months = IntArray(last.monthIndex(first) + 1)
+        val days = IntArray(weeks.size * HEATMAP_COLUMNS)
+        for ((date, count) in counts) {
+            if (date !in window) continue
+            val index = slot(date)
+            days[index] = count
+            weeks[index / HEATMAP_COLUMNS] += count
+            months[date.monthIndex(first)] += count
         }
 
-        val rawWeeks = dayCells.chunked(DAYS_PER_WEEK).map { week ->
-            val startDate = maxOf(week.first().date, first)
-            val weekEnd = minOf(week.last().date, last)
-            PhotoHeatmapPeriodCell(
-                startDate = startDate,
-                endDate = weekEnd,
-                count = week.sumOf { it.count },
-                level = 0,
-            )
+        val maxDay = days.max()
+        val maxWeek = weeks.max()
+        val maxMonth = months.max()
+        val dayCells = days.mapIndexed { index, count ->
+            val date = gridStart.plusDays(index.toLong())
+            PhotoHeatmapCell(date, date, count, level(count, maxDay), date in window)
         }
-        val maxWeekCount = rawWeeks.maxOfOrNull(PhotoHeatmapPeriodCell::count) ?: 0
-        val weekCells = rawWeeks.map { cell ->
-            cell.copy(level = discreteHeatLevel(cell.count, maxWeekCount))
+        val weekCells = weeks.mapIndexed { index, count ->
+            val start = index * HEATMAP_COLUMNS
+            val end = start + HEATMAP_COLUMNS - 1
+            PhotoHeatmapCell(maxOf(dayCells[start].startDate, first), minOf(dayCells[end].endDate, last),
+                count, level(count, maxWeek))
         }
-
         val firstMonth = YearMonth.from(first)
-        val lastMonth = YearMonth.from(last)
-        val months = (0..ChronoUnit.MONTHS.between(firstMonth, lastMonth)).map(firstMonth::plusMonths)
-        val rawMonths = months.map { month ->
-            PhotoHeatmapPeriodCell(
-                startDate = maxOf(month.atDay(1), first),
-                endDate = minOf(month.atEndOfMonth(), last),
-                count = (1..month.lengthOfMonth()).sumOf { visibleCounts[month.atDay(it)] ?: 0 },
-                level = 0,
-            )
+        val monthCells = months.mapIndexed { index, count ->
+            val month = firstMonth.plusMonths(index.toLong())
+            PhotoHeatmapCell(maxOf(month.atDay(1), first), minOf(month.atEndOfMonth(), last),
+                count, level(count, maxMonth))
         }
-        val maxMonthCount = rawMonths.maxOfOrNull(PhotoHeatmapPeriodCell::count) ?: 0
-        val monthCells = rawMonths.map { cell ->
-            cell.copy(level = discreteHeatLevel(cell.count, maxMonthCount))
+        val labels = monthCells.mapIndexed { index, cell ->
+            val month = YearMonth.from(cell.startDate)
+            val label = if (months.size > 12 && month.month == first.month) month.toString() else "${month.monthValue}月"
+            val start = slot(cell.startDate) / HEATMAP_COLUMNS
+            val next = monthCells.getOrNull(index + 1)?.let { slot(it.startDate) / HEATMAP_COLUMNS } ?: weeks.size
+            PhotoHeatmapMonthLabel(month, label, start, next - start)
         }
-
-        val monthStartWeeks = months.map { month ->
-            val firstVisible = maxOf(month.atDay(1), first)
-            month to (ChronoUnit.DAYS.between(gridStart, firstVisible).toInt() / DAYS_PER_WEEK)
-        }
-        val monthLabels = monthStartWeeks.mapIndexed { index, (month, startWeekIndex) ->
-            val nextStart = monthStartWeeks.getOrNull(index + 1)?.second ?: weekCells.size
-            PhotoHeatmapMonthLabel(
-                month = month,
-                label = if (months.size > 12 && month.month == firstMonth.month) month.toString() else "${month.monthValue}月",
-                startWeekIndex = startWeekIndex,
-                spanWeeks = nextStart - startWeekIndex,
-            )
-        }
-
-        return PhotoHeatmapYear(
-            window = window,
-            gridStart = gridStart,
-            dayCells = dayCells,
-            weekCells = weekCells,
-            monthCells = monthCells,
-            monthLabels = monthLabels,
-            totalCount = visibleCounts.values.sum(),
-            maxDayCount = maxDayCount,
-            maxWeekCount = maxWeekCount,
-            maxMonthCount = maxMonthCount,
-        )
+        return PhotoHeatmapYear(window, gridStart, dayCells, weekCells, monthCells, labels,
+            months.sum(), maxDay, maxWeek, maxMonth)
     }
 
-    private fun discreteHeatLevel(count: Int, maxCount: Int): Int = when {
-        count <= 0 || maxCount <= 0 -> 0
-        else -> ceil(count.toDouble() / maxCount * MAX_HEAT_LEVEL)
-            .toInt()
-            .coerceIn(1, MAX_HEAT_LEVEL)
-    }
+    private fun level(count: Int, maximum: Int) =
+        if (count == 0) 0 else ((count.toLong() * MAX_HEAT_LEVEL + maximum - 1) / maximum).toInt()
 
-    private const val DAYS_PER_WEEK = 7
     const val MAX_HEAT_LEVEL = 4
 }

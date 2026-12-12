@@ -8,19 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-SUPPORTED_SUFFIXES = {
-    ".avif",
-    ".bmp",
-    ".gif",
-    ".heic",
-    ".heif",
-    ".jpeg",
-    ".jpg",
-    ".png",
-    ".tif",
-    ".tiff",
-    ".webp",
-}
+SUPPORTED_SUFFIXES = frozenset(".avif .bmp .gif .heic .heif .jpeg .jpg .png .tif .tiff .webp".split())
 
 
 @dataclass(frozen=True)
@@ -59,27 +47,19 @@ def scan_library(connection: sqlite3.Connection, root: Path | str) -> ScanReport
     scan_time = utc_now()
     files_seen = 0
     new_assets = 0
-    locations_upserted = 0
     errors: list[ScanError] = []
 
     candidates = sorted(
         path
         for path in root_path.rglob("*")
-        if path.is_file()
-        and not path.is_symlink()
-        and path.suffix.lower() in SUPPORTED_SUFFIXES
+        if path.suffix.lower() in SUPPORTED_SUFFIXES and not path.is_symlink() and path.is_file()
     )
 
     with connection:
-        missing_cursor = connection.execute(
-            """
-            UPDATE photo_locations
-            SET present = 0
-            WHERE root_path = ? AND present = 1
-            """,
+        locations_marked_missing = connection.execute(
+            "UPDATE photo_locations SET present = 0 WHERE root_path = ? AND present = 1",
             (str(root_path),),
-        )
-        locations_marked_missing = missing_cursor.rowcount
+        ).rowcount
 
         for path in candidates:
             normalized_path = path.resolve()
@@ -92,16 +72,14 @@ def scan_library(connection: sqlite3.Connection, root: Path | str) -> ScanReport
 
             files_seen += 1
             media_type = mimetypes.guess_type(normalized_path.name)[0] or "image/unknown"
-            asset_cursor = connection.execute(
+            new_assets += connection.execute(
                 """
                 INSERT OR IGNORE INTO photo_assets (
                     id, media_type, byte_size, discovered_at
                 ) VALUES (?, ?, ?, ?)
                 """,
                 (photo_id, media_type, stat.st_size, scan_time),
-            )
-            if asset_cursor.rowcount:
-                new_assets += 1
+            ).rowcount
 
             connection.execute(
                 """
@@ -116,21 +94,14 @@ def scan_library(connection: sqlite3.Connection, root: Path | str) -> ScanReport
                     modified_nanoseconds = excluded.modified_nanoseconds,
                     last_seen_at = excluded.last_seen_at
                 """,
-                (
-                    str(normalized_path),
-                    photo_id,
-                    str(root_path),
-                    stat.st_mtime_ns,
-                    scan_time,
-                ),
+                (str(normalized_path), photo_id, str(root_path), stat.st_mtime_ns, scan_time),
             )
-            locations_upserted += 1
 
     return ScanReport(
         root=str(root_path),
         files_seen=files_seen,
         new_assets=new_assets,
-        locations_upserted=locations_upserted,
+        locations_upserted=files_seen,
         locations_marked_missing=locations_marked_missing,
         errors=tuple(errors),
     )

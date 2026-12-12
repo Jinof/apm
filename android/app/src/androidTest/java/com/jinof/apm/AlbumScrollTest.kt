@@ -203,7 +203,7 @@ class AlbumScrollTest {
 
     private fun photo(index: Int, dated: Boolean = true): GalleryPhotoCard {
         val capture = if (dated) latest.minusDays(index.toLong()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else null
-        return GalleryPhotoCard("p$index", "content://apm.test/$index", "Photo $index", capture, null, null, null, null)
+        return GalleryPhotoCard("p$index", "content://apm.test/$index", "Photo $index", capture)
     }
 
     private fun tile(id: String) = rule.onNodeWithTag("photo_wall_thumbnail_$id")

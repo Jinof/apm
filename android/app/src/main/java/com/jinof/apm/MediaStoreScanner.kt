@@ -1,156 +1,127 @@
 package com.jinof.apm
 
-import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.database.Cursor
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.provider.MediaStore
+import android.provider.MediaStore.Images.Media as Images
+import android.provider.OpenableColumns
 import java.io.FileNotFoundException
 import java.security.MessageDigest
 
-class MediaStoreScanner(
-    private val context: Context,
-    private val database: ApmDatabase,
-) {
-    fun scan(onProgress: (processed: Int, total: Int, name: String) -> Unit): ScanReport {
-        val resolver = context.contentResolver
-        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.DATE_MODIFIED,
-            MediaStore.Images.Media.DATE_TAKEN,
-        )
-        val photos = mutableListOf<ScannedPhoto>()
-        val errors = mutableListOf<String>()
-        var hashed = 0
-        var reused = 0
-        resolver.query(
-            collection,
-            projection,
-            null,
-            null,
-            "${MediaStore.Images.Media.DATE_TAKEN} DESC",
-        )?.use { cursor ->
-            val total = cursor.count
-            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-            val typeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-            val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-            val modifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-            val takenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-            var processed = 0
-            while (cursor.moveToNext()) {
-                val id = cursor.getLong(idColumn)
-                val uri = ContentUris.withAppendedId(collection, id).toString()
-                val name = cursor.getString(nameColumn) ?: "照片-$id"
-                val type = cursor.getString(typeColumn) ?: "image/unknown"
-                val size = cursor.getLong(sizeColumn).coerceAtLeast(0)
-                val modified = cursor.getLong(modifiedColumn).coerceAtLeast(0)
-                val dateTaken = if (cursor.isNull(takenColumn)) null else cursor.getLong(takenColumn)
-                processed += 1
-                onProgress(processed, total, name)
-                try {
-                    val known = database.knownLocation(uri)
-                    val photoId = if (
-                        known != null && known.byteSize == size && known.modifiedSeconds == modified
-                    ) {
-                        reused += 1
-                        known.photoId
-                    } else {
-                        hashed += 1
-                        sha256(resolver, uri)
-                    }
-                    photos += ScannedPhoto(
-                        uri = uri,
-                        mediaStoreId = id,
-                        photoId = photoId,
-                        displayName = name,
-                        mediaType = type,
-                        byteSize = size,
-                        modifiedSeconds = modified,
-                        dateTakenMillis = dateTaken,
-                    )
-                } catch (error: Exception) {
-                    errors += "$name：${error.message ?: error.javaClass.simpleName}"
+private typealias ScanProgress = (processed: Int, total: Int, name: String) -> Unit
+
+class MediaStoreScanner(context: Context, private val database: ApmDatabase) {
+    private val resolver = context.contentResolver
+    private val collection = Images.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+    private data class Source(
+        val uri: Uri, val id: Long, val name: String, val size: Long,
+        val modified: Long, val taken: Long?, val type: String? = null,
+    )
+
+    fun scan(onProgress: ScanProgress): ScanReport {
+        val fields = arrayOf(Images._ID, Images.DISPLAY_NAME, Images.MIME_TYPE, Images.SIZE, Images.DATE_MODIFIED, Images.DATE_TAKEN)
+        val cursor = resolver.query(collection, fields, null, null, "${Images.DATE_TAKEN} DESC")
+            ?: error("系统没有返回可读取的 MediaStore 游标")
+        return scanSnapshot(cursor, onProgress)
+    }
+
+    internal fun scanSnapshot(cursor: Cursor, onProgress: ScanProgress): ScanReport {
+        val scan = cursor.use { c ->
+            val result = Scan(c.count, onProgress)
+            val id = c.getColumnIndexOrThrow(Images._ID)
+            val name = c.getColumnIndexOrThrow(Images.DISPLAY_NAME)
+            val type = c.getColumnIndexOrThrow(Images.MIME_TYPE)
+            val size = c.getColumnIndexOrThrow(Images.SIZE)
+            val modified = c.getColumnIndexOrThrow(Images.DATE_MODIFIED)
+            val taken = c.getColumnIndexOrThrow(Images.DATE_TAKEN)
+            val sources = sequence {
+                while (c.moveToNext()) {
+                    val row = c.getLong(id)
+                    yield(Source(
+                        ContentUris.withAppendedId(collection, row), row, c.getString(name) ?: "照片-$row",
+                        c.getLong(size).coerceAtLeast(0), c.getLong(modified).coerceAtLeast(0),
+                        if (c.isNull(taken)) null else c.getLong(taken), c.getString(type) ?: "image/unknown",
+                    ))
                 }
             }
-        } ?: throw IllegalStateException("系统没有返回可读取的 MediaStore 游标")
+            for (batch in sources.chunked(CATALOG_BATCH_SIZE)) {
+                val known = database.knownLocations(batch.map { it.uri.toString() })
+                for (source in batch) result.add(source, known[source.uri.toString()])
+            }
+            result
+        }
+        return scan.report(database.replaceVisibleSnapshot(scan.photos))
+    }
 
-        val inaccessible = database.replaceVisibleSnapshot(photos)
-        return ScanReport(
-            visible = photos.size,
-            hashed = hashed,
-            reused = reused,
-            inaccessible = inaccessible,
-            errors = errors,
+    fun scanSelected(uris: List<Uri>, onProgress: ScanProgress): SelectedScanReport {
+        val unique = uris.distinct()
+        val result = Scan(unique.size, onProgress)
+        unique.forEachIndexed { index, uri -> result.add(selectedMetadata(uri, index)) }
+        val affected = database.upsertAccessiblePhotos(result.photos, result.unavailable)
+        return SelectedScanReport(
+            result.report(result.unavailable.size), result.photos.map(ScannedPhoto::photoId).distinct(), affected,
         )
     }
 
-    fun scanSelected(
-        uris: List<Uri>,
-        onProgress: (processed: Int, total: Int, name: String) -> Unit,
-    ): SelectedScanReport {
-        val resolver = context.contentResolver
-        val selectedUris = uris.distinctBy(Uri::toString)
+    private inner class Scan(private val total: Int, private val progress: ScanProgress) {
         val photos = mutableListOf<ScannedPhoto>()
-        val errors = mutableListOf<String>()
         val unavailable = mutableListOf<String>()
-        var hashed = 0
-        selectedUris.forEachIndexed { index, uri ->
-            val metadata = selectedMetadata(resolver, uri, index)
-            onProgress(index + 1, selectedUris.size, metadata.displayName)
+        private val errors = mutableListOf<String>()
+        private val digest = MessageDigest.getInstance("SHA-256")
+        private val buffer = ByteArray(64 * 1024)
+        private var processed = 0
+        private var reused = 0
+
+        fun report(inaccessible: Int) = ScanReport(photos.size, processed - reused, reused, inaccessible, errors)
+
+        // Only the full MediaStore scan supplies a prior fingerprint. Picker grants always rehash.
+        fun add(source: Source, known: KnownLocation? = null) = with(source) {
+            progress(++processed, total, name)
             try {
-                val uriText = uri.toString()
-                hashed += 1
-                val photoId = sha256(resolver, uriText)
-                photos += ScannedPhoto(
-                    uri = uriText,
-                    mediaStoreId = mediaStoreId(uri),
-                    photoId = photoId,
-                    displayName = metadata.displayName,
-                    mediaType = resolver.getType(uri) ?: "image/unknown",
-                    byteSize = metadata.byteSize,
-                    modifiedSeconds = metadata.modifiedSeconds,
-                    dateTakenMillis = metadata.dateTakenMillis,
-                )
+                val hash = if (known != null && known.byteSize == size && known.modifiedSeconds == modified) {
+                    reused++
+                    known.photoId
+                } else sha256(uri)
+                val mime = type ?: resolver.getType(uri) ?: "image/unknown"
+                photos += ScannedPhoto(uri.toString(), id, hash, name, mime, size, modified, taken)
             } catch (error: Exception) {
-                if (error is SecurityException || (error is FileNotFoundException && missingPickerRow(uri))) {
+                if (type == null && (error is SecurityException || (error is FileNotFoundException && missingPickerRow(uri)))) {
                     unavailable += uri.toString()
                 }
-                errors += "${metadata.displayName}：${error.message ?: error.javaClass.simpleName}"
+                errors += "$name：${error.message ?: error.javaClass.simpleName}"
             }
         }
-        val affected = database.upsertAccessiblePhotos(photos, unavailable)
-        return SelectedScanReport(
-            scan = ScanReport(
-                visible = photos.size,
-                hashed = hashed,
-                reused = 0,
-                inaccessible = unavailable.size,
-                errors = errors,
-            ),
-            photoIds = photos.map(ScannedPhoto::photoId).distinct(),
-            affectedPhotoIds = affected,
-        )
+
+        @OptIn(ExperimentalStdlibApi::class)
+        private fun sha256(uri: Uri): String {
+            digest.reset()
+            val input = resolver.openInputStream(uri) ?: error("无法读取照片内容")
+            input.use {
+                while (true) {
+                    val count = it.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().toHexString()
+        }
     }
 
     // A provider can be temporarily offline. Only an explicit missing row or denied grant removes a location.
     private fun missingPickerRow(uri: Uri): Boolean = try {
         if (uri.authority == MediaStore.AUTHORITY && "com.android.providers.media.photopicker" in uri.pathSegments) {
-            // Local picker metadata can outlive its image. Opening the granted descriptor checks
-            // the original without decoding or hashing it. Cloud providers only get a metadata query.
+            // Local picker metadata can outlive its image. Only local providers get a descriptor check.
             try {
-                context.contentResolver.openFileDescriptor(uri, "r")?.close()
+                resolver.openFileDescriptor(uri, "r")?.close()
                 false
             } catch (_: FileNotFoundException) {
                 true
             }
         } else {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { !it.moveToFirst() } ?: false
         }
     } catch (_: SecurityException) {
@@ -164,98 +135,31 @@ class MediaStoreScanner(
         return database.upsertAccessiblePhotos(emptyList(), unavailable)
     }
 
-    private fun selectedMetadata(
-        resolver: ContentResolver,
-        uri: Uri,
-        index: Int,
-    ): SelectedMetadata {
-        var displayName = "所选照片-${index + 1}"
-        var byteSize = 0L
-        var modifiedSeconds = 0L
-        var dateTakenMillis: Long? = null
-        runCatching {
-            resolver.query(
-                uri,
-                // The system picker exposes DATE_TAKEN but need not support DATE_MODIFIED.
-                // Its default projection returns the metadata this particular URI supports.
-                null,
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    val modifiedColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
-                    val takenColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_TAKEN)
-                    if (nameColumn >= 0 && !cursor.isNull(nameColumn)) {
-                        displayName = cursor.getString(nameColumn)
-                    }
-                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
-                        byteSize = cursor.getLong(sizeColumn).coerceAtLeast(0)
-                    }
-                    if (modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)) {
-                        modifiedSeconds = cursor.getLong(modifiedColumn).coerceAtLeast(0)
-                    }
-                    if (takenColumn >= 0 && !cursor.isNull(takenColumn)) {
-                        dateTakenMillis = cursor.getLong(takenColumn).takeIf { it > 0 }
-                    }
-                }
-            }
-        }
-        if (displayName == "所选照片-${index + 1}" || byteSize == 0L) {
+    private fun selectedMetadata(uri: Uri, index: Int): Source {
+        val fallback = "所选照片-${index + 1}"
+        var name = fallback
+        var size = 0L
+        var modified = 0L
+        var taken: Long? = null
+        fun Cursor.column(field: String) = getColumnIndex(field).takeIf { it >= 0 && !isNull(it) }
+        fun read(fields: Array<String>?) {
             runCatching {
-                resolver.query(
-                    uri,
-                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                    null,
-                    null,
-                    null,
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (nameColumn >= 0 && !cursor.isNull(nameColumn)) {
-                            displayName = cursor.getString(nameColumn)
-                        }
-                        if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
-                            byteSize = cursor.getLong(sizeColumn).coerceAtLeast(0)
-                        }
-                    }
+                resolver.query(uri, fields, null, null, null)?.use { c ->
+                    if (!c.moveToFirst()) return@use
+                    c.column(OpenableColumns.DISPLAY_NAME)?.let { name = c.getString(it) }
+                    c.column(OpenableColumns.SIZE)?.let { size = c.getLong(it).coerceAtLeast(0) }
+                    c.column(Images.DATE_MODIFIED)?.let { modified = c.getLong(it).coerceAtLeast(0) }
+                    c.column(Images.DATE_TAKEN)?.let { taken = c.getLong(it).takeIf { time -> time > 0 } }
                 }
             }
         }
-        if (byteSize == 0L) {
-            byteSize = runCatching {
-                resolver.openAssetFileDescriptor(uri, "r")?.use { descriptor ->
-                    descriptor.length.coerceAtLeast(0)
-                } ?: 0
-            }.getOrDefault(0)
-        }
-        return SelectedMetadata(displayName, byteSize, modifiedSeconds, dateTakenMillis)
+        // A picker's default projection may supply DATE_TAKEN without supporting DATE_MODIFIED.
+        read(null)
+        if (name == fallback || size == 0L) read(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+        if (size == 0L) size = runCatching {
+            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0) } ?: 0L
+        }.getOrDefault(0L)
+        val id = uri.lastPathSegment?.toLongOrNull() ?: (uri.toString().hashCode().toLong() and Long.MAX_VALUE)
+        return Source(uri, id, name, size, modified, taken)
     }
-
-    private fun mediaStoreId(uri: Uri): Long = uri.lastPathSegment?.toLongOrNull()
-        ?: (uri.toString().hashCode().toLong() and Long.MAX_VALUE)
-
-    private fun sha256(resolver: ContentResolver, uriText: String): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val uri = android.net.Uri.parse(uriText)
-        resolver.openInputStream(uri)?.use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                if (count > 0) digest.update(buffer, 0, count)
-            }
-        } ?: throw IllegalStateException("无法读取照片内容")
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private data class SelectedMetadata(
-        val displayName: String,
-        val byteSize: Long,
-        val modifiedSeconds: Long,
-        val dateTakenMillis: Long?,
-    )
 }

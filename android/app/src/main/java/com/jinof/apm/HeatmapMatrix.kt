@@ -7,14 +7,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
@@ -28,14 +21,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.CollectionInfo
-import androidx.compose.ui.semantics.CollectionItemInfo
-import androidx.compose.ui.semantics.collectionInfo
-import androidx.compose.ui.semantics.collectionItemInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.sp
@@ -129,18 +115,18 @@ private fun AccessibleMatrixRows(
                             val isSelected = selectedDate == period.startDate
                             val description = remember(day, period, mode, isSelected, today) {
                                 buildString {
-                                    if (mode == PhotoHeatmapGranularity.DAY) append(day.description) else {
-                                        append(day.dateLabel)
-                                        append(if (mode == PhotoHeatmapGranularity.WEEK) "，所在周 " else "，所在月 ")
+                                    append(day.startDate.format(heatmapDayFormat))
+                                    if (mode != PhotoHeatmapGranularity.DAY) {
+                                        append("，所在${mode.label} ")
                                         append(periodLabels.getValue(period.startDate))
-                                        append("，${period.count}张照片，热度${period.level}级")
                                     }
-                                    if (day.date == today) append("，今天")
+                                    append("，${period.count}张照片，热度${period.level}级")
+                                    if (day.startDate == today) append("，今天")
                                     if (isSelected) append("，已选择")
                                 }
                             }
                             val action = if (period.count == 0) Modifier else Modifier
-                                .onFocusChanged { onFocus(day.date, it.isFocused) }
+                                .onFocusChanged { onFocus(day.startDate, it.isFocused) }
                                 .clickable { select(period.asSelection(mode)) }
                             Spacer(Modifier.testTag("heatmap_cell_$slot").semantics {
                                 contentDescription = description
@@ -237,7 +223,7 @@ private class MatrixGrid(
             fill.color = palette.levels[cell?.level ?: 0]
             canvas.drawRoundRect(left, top, right, bottom, radius, radius, fill)
             if (cell == null) continue
-            val date = model.dayCells[slot].date
+            val date = model.dayCells[slot].startDate
             val highlighted = cell.startDate == selectedDate || date == focused
             if (highlighted || date == today) {
                 line.color = if (highlighted) palette.selection else palette.today

@@ -3,109 +3,125 @@ package com.jinof.apm
 import java.time.ZoneId
 import java.util.Locale
 
-enum class PhotoAccessAction {
-    SCAN_NOW,
-    REQUEST_INITIAL_ACCESS,
-    REQUEST_RESELECTION,
-}
+enum class PhotoAccessAction { SCAN_NOW, REQUEST_INITIAL_ACCESS, REQUEST_RESELECTION }
 
 object PhotoAccessPolicy {
-    fun nextScanAction(
-        sdkInt: Int,
-        hasFullAccess: Boolean,
-        hasPartialAccess: Boolean,
-    ): PhotoAccessAction {
-        if (hasFullAccess) return PhotoAccessAction.SCAN_NOW
-        return if (sdkInt >= 34 && hasPartialAccess) {
-            PhotoAccessAction.REQUEST_RESELECTION
-        } else {
-            PhotoAccessAction.REQUEST_INITIAL_ACCESS
-        }
+    fun nextScanAction(sdkInt: Int, hasFullAccess: Boolean, hasPartialAccess: Boolean) = when {
+        hasFullAccess -> PhotoAccessAction.SCAN_NOW
+        sdkInt >= 34 && hasPartialAccess -> PhotoAccessAction.REQUEST_RESELECTION
+        else -> PhotoAccessAction.REQUEST_INITIAL_ACCESS
     }
 }
 
-data class SearchAvailability(
-    val annotationCount: Int,
-    val enabled: Boolean,
-    val suggestions: List<String>,
-) {
+data class SearchAvailability private constructor(val annotationCount: Int, val suggestions: List<String>) {
+    val enabled get() = annotationCount > 0
+
     companion object {
         fun fromGallery(photos: List<GalleryPhotoCard>): SearchAvailability {
-            val annotated = photos.asSequence().mapNotNull { it.annotation }
-            return derive(annotated.count(), SuggestionBuilder.from(annotated.take(500).toList()))
+            val sample = mutableListOf<PhotoAnnotation>()
+            var count = 0
+            for (photo in photos) {
+                val annotation = photo.annotation ?: continue
+                if (++count <= 500) sample.add(annotation)
+            }
+            return derive(count, SuggestionBuilder.from(sample))
         }
 
         fun derive(annotationCount: Int, suggestions: List<String>): SearchAvailability {
             require(annotationCount >= 0)
-            val enabled = annotationCount > 0
-            return SearchAvailability(
-                annotationCount = annotationCount,
-                enabled = enabled,
-                suggestions = if (enabled) suggestions else emptyList(),
-            )
+            return SearchAvailability(annotationCount, if (annotationCount > 0) suggestions else emptyList())
         }
     }
 }
 
 internal data class TagCount(val label: String, val photoCount: Int)
 
-internal fun countGalleryTags(photos: List<GalleryPhotoCard>): List<TagCount> {
-    val counts = mutableMapOf<String, TagCount>()
-    for (photo in photos) {
-        val tags = photo.annotation?.tags ?: continue
-        val seen = mutableSetOf<String>()
-        for (tag in tags) {
-            val label = tag.trim()
-            val key = label.lowercase(Locale.ROOT)
-            if (key.isEmpty() || !seen.add(key)) continue
-            val previous = counts[key]
-            counts[key] = TagCount(previous?.label ?: label, (previous?.photoCount ?: 0) + 1)
-        }
+// A repeated term contributes once per photo, even across different facets.
+private class TermCounter(private val suggestions: Boolean) {
+    private val counts = linkedMapOf<String, TagCount>()
+    private val seen = hashSetOf<String>()
+    private val ignored = if (suggestions) setOf("", "无", "不确定", "unknown") else setOf("")
+
+    fun nextPhoto() = seen.clear()
+    fun add(value: String) {
+        val label = value.trim()
+        val key = label.lowercase(Locale.ROOT)
+        if (key in ignored || !seen.add(key)) return
+        val previous = counts[key]
+        val displayed = if (suggestions || previous == null) label else previous.label
+        counts[key] = TagCount(displayed, (previous?.photoCount ?: 0) + 1)
     }
-    return counts.values.sortedWith(
-        compareByDescending<TagCount> { it.photoCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label },
-    )
+
+    fun ranked(): List<TagCount> {
+        val byCount = compareByDescending<TagCount> { it.photoCount }
+        return counts.values.sortedWith(if (suggestions) byCount else byCount.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+    }
+}
+
+internal fun countGalleryTags(photos: List<GalleryPhotoCard>): List<TagCount> {
+    val counter = TermCounter(suggestions = false)
+    for (photo in photos) {
+        counter.nextPhoto()
+        photo.annotation?.tags?.forEach(counter::add)
+    }
+    return counter.ranked()
 }
 
 object SuggestionBuilder {
-    private val ignored = setOf("", "无", "不确定", "unknown")
-
     fun from(annotations: List<PhotoAnnotation>, limit: Int = 8): List<String> {
         require(limit >= 1)
-        val counts = linkedMapOf<String, Pair<String, Int>>()
-        annotations.forEach { annotation ->
-            val terms = buildList {
-                addAll(annotation.tags)
-                add(annotation.facets.daylight)
-                addAll(annotation.facets.sky)
-                annotation.facets.objects.forEach { add(it.name) }
-                annotation.facets.people.forEach { person ->
-                    add(
-                        when (person.presentation) {
-                            "男性呈现" -> "男性"
-                            "女性呈现" -> "女性"
-                            else -> person.presentation
-                        },
-                    )
-                }
-                addAll(annotation.facets.actions)
-                addAll(annotation.facets.scenes)
-                addAll(annotation.facets.weather)
-                annotation.recognizedSubjects.forEach { add(it.name) }
+        val counter = TermCounter(suggestions = true)
+        for (annotation in annotations) {
+            counter.nextPhoto()
+            annotation.tags.forEach(counter::add)
+            with(annotation.facets) {
+                counter.add(daylight)
+                sky.forEach(counter::add)
+                objects.forEach { counter.add(it.name) }
+                people.forEach { counter.add(it.presentation.removeSuffix("呈现")) }
+                actions.forEach(counter::add)
+                scenes.forEach(counter::add)
+                weather.forEach(counter::add)
             }
-            terms.map(String::trim)
-                .filter { it.lowercase(Locale.ROOT) !in ignored }
-                .distinctBy { it.lowercase(Locale.ROOT) }
-                .forEach { term ->
-                    val key = term.lowercase(Locale.ROOT)
-                    val previous = counts[key]
-                    counts[key] = term to ((previous?.second ?: 0) + 1)
-                }
+            annotation.recognizedSubjects.forEach { counter.add(it.name) }
         }
-        return counts.values
-            .sortedWith(compareByDescending<Pair<String, Int>> { it.second })
-            .map { it.first }
-            .take(limit)
+        return counter.ranked().take(limit).map(TagCount::label)
+    }
+}
+
+private const val PAGE_SIZE = 128
+
+/** The catalog worker copies only the page directory and the pages touched by a committed group. */
+internal class AnnotationGallery(photos: List<GalleryPhotoCard>) {
+    private val positions = photos.indices.associateBy { photos[it].photoId }
+    private var pages = photos.chunked(PAGE_SIZE) { it.toTypedArray() }.toTypedArray()
+    val missing = mutableSetOf<String>()
+
+    private class Snapshot(
+        private val pages: Array<Array<GalleryPhotoCard>>, override val size: Int,
+    ) : AbstractList<GalleryPhotoCard>(), RandomAccess {
+        override fun get(index: Int) = pages[index / PAGE_SIZE][index % PAGE_SIZE]
+    }
+
+    fun applyBatch(
+        rows: List<Pair<String, PhotoAnnotation>>, model: String, prompt: String, savedAt: String,
+    ): List<GalleryPhotoCard> {
+        val next = pages.copyOf()
+        for ((id, annotation) in rows) {
+            val index = positions[id]
+            if (index == null) {
+                missing.add(id)
+                continue
+            }
+            val page = index / PAGE_SIZE
+            val slot = index % PAGE_SIZE
+            if (next[page] === pages[page]) next[page] = pages[page].copyOf()
+            next[page][slot] = pages[page][slot].copy(
+                annotation = annotation, modelName = model, promptVersion = prompt, annotatedAt = savedAt,
+            )
+        }
+        pages = next
+        return Snapshot(next, positions.size)
     }
 }
 

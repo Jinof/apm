@@ -51,11 +51,11 @@ internal object NumberedCollage {
                 textSize = grid.labelHeight * 0.8f
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             }
+            val fm = labelPaint.fontMetrics
             for (index in 0 until count) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val x = (index % grid.columns) * grid.cell
                 val y = (index / grid.columns) * grid.cell
-                val fm = labelPaint.fontMetrics
                 canvas.drawText("#${index + 1}", x + grid.cell / 2f,
                     y + grid.labelHeight / 2f - (fm.ascent + fm.descent) / 2f, labelPaint)
                 val available = RectF((x + grid.padding).toFloat(), (y + grid.labelHeight + grid.padding).toFloat(),

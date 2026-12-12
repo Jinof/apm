@@ -1,11 +1,11 @@
 meta:
   title "AI Photo Manager System Promise"
   domain photo_management
-  version v61
+  version v62
   status active
   owner product
-  summary "Roadmap 0.12.0 displays a black APM wordmark on white, a green saved-annotation dot, four green heat intensities, and three left-aligned annotation actions. The album keeps one search form across engines, and the provider list uses a rounded transparent add action and exclusive activation switches. Roadmap 0.11.0 uses white app surfaces with neutral accents, square API controls and plain explanatory text. Roadmap 0.10.0 adds named provider protocols, encrypted model discovery and a single generated image probe. Roadmap 0.9.0 unifies local keyword and opt-in Agent search in one album field and result list. The Agent page owns annotation tasks and settings. APM maintains heatmap counts from committed catalog changes, draws day, week and month data on one shared heatmap ending at the current local date with a reserved photo action and moves directly between tapped Dock destinations. The five-column wall has a proportional vertical scrubber. Album rows show five photos, search results show wrapping tags and categories, and the full tag directory ranks tags by photo count. The album shows its total, full catalog capture-date span and first-visible capture date and defers thumbnail reads while scrolling. The app supports an album with right-edge search, Agent-owned annotation actions, per-API numbered thumbnail collages of one through eight photos, default one, plus bounded request concurrency defaulting to eight, automatic entry after local startup loading, list-first API settings with top add action, right-side edit/activate controls and a separate editor, read-only saved annotation details, session-scoped annotation selection, read-only photo browsing, heatmaps, full-resolution viewing, external multimodal annotation and local or Agent search, with one model settings card and no duplicate detection or person/pet recognition."
-  source "README Roadmap 0.12.0 风格规范"
+  summary "APM keeps local photo catalogs, annotations, keyword and optional Agent search, a five-column Android album, rolling heatmaps, full-resolution viewing and bounded external API annotation. Roadmap 0.13.0 targets a 50 percent source reduction while preserving behavior and measuring catalog performance."
+  source "README Roadmap 0.13.0 代码精简与性能优化"
 
 resource User kind actor:
   label "用户"
@@ -732,6 +732,20 @@ verify Roadmap0120Verification kind cross-cutting:
     then "The query, placeholder and tags use the same controls in either mode. Only a submission runs a search. The rounded add control shows its parent background, exactly one switch is on, and the choice survives reopening without a network request."
   evidence "Rendered icon, annotation dot, heatmap and legend pixel checks, action bounds, search form and request checks, and provider selection and persistence on an Android emulator."
   fail "A colored mark in the app icon, a missing or misplaced green dot, a mismatched heat tile or an action without a left-aligned icon and label."
+
+verify Roadmap0130Verification kind cross-cutting:
+  label "0.13.0 代码精简与性能优化"
+  claim "Simplify the implementation while preserving observable behavior, stored data and test coverage. Measure source reduction and runtime separately."
+  verifies SearchPhotosFunctionPromise,ViewAndroidPhotoFunctionPromise,BrowseAndroidPhotoWallFunctionPromise,AnnotateAndroidPhotosFunctionPromise
+  methods unit,integration,review
+  scenario "catalog performance and parity":
+    covers SearchPhotos.latest_annotation,SearchPhotos.current_paths_only,ViewAndroidPhoto.adjacent_navigation,BrowseAndroidPhotoWall.annual_heatmaps,AnnotateAndroidPhotos.bounded_parallelism
+    given "The same catalog with multiple locations, historic annotations, undated photos and inaccessible paths."
+    when "Compare search results, viewer navigation, annual counts and batch progress with the baseline."
+    then "The results and order agree. Viewer navigation reads location metadata alone, searches honor limits and completed groups update only their own photos."
+    guard "Preserve upgrade compatibility, schema validation, cancellation, accessibility and all existing regression scenarios."
+  evidence "Compare repository source lines against bf8c215 including tests and automation. Report the gap to 50 percent, packaged code size separately and repeatable timings with equal outputs."
+  fail "A functional regression, unverified performance claim or counting removed tests, minification or packaging savings as source simplification."
 
 verify AndroidTagReleaseVerification kind cross-cutting:
   label "Android 版本标签自动发布"

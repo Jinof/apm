@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.*
 
@@ -25,7 +26,6 @@ class ApiSettingsEditor : ViewModel() {
         private set
     var modelPickerOpen by mutableStateOf(false)
     val busy get() = apiTesting || fetchingModels
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var initialized = false
     val dirty get() = profiles.profiles.find { it.id == draft.id } != draft
 
@@ -65,7 +65,7 @@ class ApiSettingsEditor : ViewModel() {
         val candidate = draft.config
         fetchingModels = true
         catalogStatus = ""
-        scope.launch {
+        viewModelScope.launch {
             try {
                 val refreshed = withContext(Dispatchers.IO) {
                     val ids = ExternalApiClient.fetchModels(candidate)
@@ -90,7 +90,7 @@ class ApiSettingsEditor : ViewModel() {
         val candidate = draft.config
         apiTesting = true
         apiTestStatus = ""
-        scope.launch {
+        viewModelScope.launch {
             try {
                 apiTestStatus = withContext(Dispatchers.IO) {
                     runCatching { ApiConnectionTest.run(candidate) }
@@ -99,6 +99,4 @@ class ApiSettingsEditor : ViewModel() {
             } finally { apiTesting = false }
         }
     }
-    override fun onCleared() { scope.cancel() }
-
 }

@@ -1,14 +1,16 @@
 package com.jinof.apm
 
 import android.content.Context
+import android.database.MatrixCursor
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.provider.MediaStore.Images.Media as Images
 import android.util.Base64
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import org.json.JSONArray
-import org.json.JSONObject
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +18,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import kotlin.math.sqrt
+import kotlin.system.measureNanoTime
 
 @RunWith(AndroidJUnit4::class)
 class ApmDatabaseTest {
@@ -49,8 +51,7 @@ class ApmDatabaseTest {
     }
 
     @Test fun compatibleBatchAnnotationsAreSkippedAndGroupWritesAreAtomic() {
-        val db = ApmDatabase(context, databaseName("collage-atomic"))
-        try {
+        ApmDatabase(context, databaseName("collage-atomic")).use { db ->
             val photos = (1..3).map(::scannedPhoto)
             db.upsertAccessiblePhotos(photos)
             db.replaceAnnotationSelection(photos.map { it.photoId })
@@ -58,21 +59,21 @@ class ApmDatabaseTest {
             db.insertAnnotation(photos[1].photoId, annotation("合图历史"), "model", BatchAnnotationContract.PROMPT_VERSION)
             assertEquals(listOf(photos[2].photoId), db.pendingAllPhotos("model", BatchAnnotationContract.compatiblePromptVersions).map { it.photoId })
             assertEquals(listOf(photos[2].photoId), db.pendingSelectedPhotos("model", BatchAnnotationContract.compatiblePromptVersions).map { it.photoId })
-            val before = db.readableDatabase.rawQuery("SELECT COUNT(*) FROM photo_annotations", null).use { it.moveToFirst(); it.getInt(0) }
+            val before = storedRows(db.readableDatabase)
             assertThrows(Exception::class.java) {
                 db.insertAnnotationGroup(listOf(photos[2].photoId to annotation("不得部分写入"), "missing-photo" to annotation("失败")), "model", BatchAnnotationContract.PROMPT_VERSION)
             }
-            val after = db.readableDatabase.rawQuery("SELECT COUNT(*) FROM photo_annotations", null).use { it.moveToFirst(); it.getInt(0) }
-            assertEquals(before, after)
+            assertEquals(before, storedRows(db.readableDatabase))
             assertEquals(listOf(photos[2].photoId), db.pendingAllPhotos("model", BatchAnnotationContract.compatiblePromptVersions).map { it.photoId })
-        } finally { db.close() }
+            val group = photos.map { it.photoId to annotation("同批次") }
+            val createdAt = db.insertAnnotationGroup(group, "model", BatchAnnotationContract.PROMPT_VERSION)
+            assertEquals(List(photos.size) { createdAt }, db.galleryPhotos().map { it.annotatedAt })
+        }
     }
 
     @Test
     fun selectedAnnotationScopeIsExactAndSelectionImportPreservesOtherPhotos() {
-        val name = databaseName("annotation-selection")
-        val database = ApmDatabase(context, name)
-        try {
+        ApmDatabase(context, databaseName("annotation-selection")).use { database ->
             val original = (1..3).map(::scannedPhoto)
             database.replaceVisibleSnapshot(original)
             val imported = scannedPhoto(4).copy(uri = "content://media/picker/media/4")
@@ -97,15 +98,12 @@ class ApmDatabaseTest {
                 database.pendingSelectedPhotos("qwen3-vl:4b", AnnotationContract.PROMPT_VERSION)
                     .map(PendingPhoto::photoId),
             )
-        } finally {
-            database.close()
         }
     }
 
     @Test
     fun legacyProviderAnnotationRemainsReadableAndDoesNotSkipExternalApiAnnotation() {
-        val database = ApmDatabase(context, databaseName("annotation-provider"))
-        try {
+        ApmDatabase(context, databaseName("annotation-provider")).use { database ->
             val photo = scannedPhoto(42)
             val model = "same-model-name"
             database.upsertAccessiblePhotos(listOf(photo))
@@ -138,53 +136,32 @@ class ApmDatabaseTest {
                 assertEquals("外部 API 标注", cursor.getString(2))
             }
             assertEquals("外部 API 标注", database.galleryPhotos().single().annotation?.caption)
-        } finally {
-            database.close()
         }
     }
 
     @Test
     fun fullAnnotationScopeHasNoTwentyPhotoBatchCap() {
-        val name = databaseName("annotation-all")
-        val database = ApmDatabase(context, name)
-        try {
+        ApmDatabase(context, databaseName("annotation-all")).use { database ->
             database.replaceVisibleSnapshot((1..25).map(::scannedPhoto))
 
             val pending = database.pendingAllPhotos("qwen3-vl:4b", AnnotationContract.PROMPT_VERSION)
 
             assertEquals(25, pending.size)
             assertEquals((1..25).map { scannedPhoto(it).photoId }.toSet(), pending.map(PendingPhoto::photoId).toSet())
-        } finally {
-            database.close()
         }
     }
 
     @Test
     fun photoWallIncludesAllDistinctAccessiblePhotosWithoutAnnotationOrSearchCap() {
-        val name = databaseName("photo-wall-all")
-        val database = ApmDatabase(context, name)
-        try {
+        ApmDatabase(context, databaseName("photo-wall-all")).use { database ->
             val visible = (1..120).map(::scannedPhoto)
             val inaccessible = scannedPhoto(121)
             database.replaceVisibleSnapshot(visible + inaccessible)
-            database.insertAnnotation(
-                photoId = visible.first().photoId,
-                annotation = annotation("旧标注").copy(tags = listOf("旧标签")),
-                modelName = "qwen3-vl:4b",
-                promptVersion = AnnotationContract.PROMPT_VERSION,
-            )
-            database.insertAnnotation(
-                photoId = visible.first().photoId,
-                annotation = annotation("最新标注"),
-                modelName = "qwen3-vl:4b",
-                promptVersion = AnnotationContract.PROMPT_VERSION,
-            )
-            database.insertAnnotation(
-                photoId = inaccessible.photoId,
-                annotation = annotation("不可访问标注").copy(tags = listOf("不可访问标签")),
-                modelName = "qwen3-vl:4b",
-                promptVersion = AnnotationContract.PROMPT_VERSION,
-            )
+            fun annotate(photo: ScannedPhoto, value: PhotoAnnotation) =
+                database.insertAnnotation(photo.photoId, value, "qwen3-vl:4b", AnnotationContract.PROMPT_VERSION)
+            annotate(visible.first(), annotation("旧标注").copy(tags = listOf("旧标签")))
+            annotate(visible.first(), annotation("最新标注"))
+            annotate(inaccessible, annotation("不可访问标注").copy(tags = listOf("不可访问标签")))
             val duplicateLocation = visible.first().copy(
                 uri = "content://media/external/images/media/10001",
                 mediaStoreId = 10_001,
@@ -200,8 +177,83 @@ class ApmDatabaseTest {
             assertEquals("最新标注", wall.single { it.photoId == visible.first().photoId }.annotation?.caption)
             assertEquals(listOf(TagCount("人物", 1)), countGalleryTags(wall))
             assertFalse(wall.any { it.photoId == inaccessible.photoId })
-        } finally {
-            database.close()
+            assertEquals(wall.map { it.photoId }, database.viewerPhotos().map { it.photoId })
+            assertTrue(database.search("旧标签").isEmpty())
+            assertTrue(database.search("不可访问标签").isEmpty())
+        }
+    }
+
+    @Test
+    fun viewerProjectionMatchesGallery() {
+        ApmDatabase(context, databaseName("viewer")).use { db ->
+            val undated = scannedPhoto(1).copy(dateTakenMillis = null)
+            val dated = scannedPhoto(2)
+            val tied = scannedPhoto(3).copy(dateTakenMillis = dated.dateTakenMillis)
+            val alias = dated.copy(uri = "content://z/2", dateTakenMillis = 1)
+            db.replaceVisibleSnapshot(listOf(undated, tied, dated, alias))
+            db.insertAnnotationGroup(listOf(
+                dated.photoId to annotation("前景 10%_"),
+                tied.photoId to annotation("前景 100点"),
+                undated.photoId to annotation("前景 未知"),
+            ), "model", "v1")
+            val expected = listOf(dated, tied, undated).map { PhotoViewerItem(it.photoId, it.uri, it.displayName, it.dateTakenMillis) }
+            assertEquals(expected, db.viewerFromGallery())
+            assertEquals(expected, db.viewerPhotos())
+            assertEquals(dated.photoId, db.search("%_").single().photoId)
+            assertEquals(listOf(tied.photoId, dated.photoId), db.search("前景", 2).map { it.photoId })
+            assertEquals(3, db.search("").size)
+            db.writableDatabase.execSQL("UPDATE photo_annotations SET tags_json = 'invalid'")
+            assertEquals(expected, db.viewerPhotos())
+        }
+        if (InstrumentationRegistry.getArguments().getString("apmBenchmark") == "true") benchmarkViewer()
+    }
+
+    private fun ApmDatabase.viewerFromGallery() = galleryPhotos().map {
+        PhotoViewerItem(it.photoId, it.uri, it.displayName, it.dateTakenMillis)
+    }
+
+    private fun benchmarkViewer() {
+        ApmDatabase(context, databaseName("benchmark")).use { db ->
+            val photos = (1..2000).map(::scannedPhoto)
+            db.replaceVisibleSnapshot(photos)
+            val value = annotation("测试照片")
+            repeat(3) { version ->
+                for (group in photos.chunked(8)) db.insertAnnotationGroup(group.map { it.photoId to value }, "model", "v$version")
+            }
+            repeat(3) { assertEquals(db.viewerFromGallery(), db.viewerPhotos()) }
+            val full = LongArray(15)
+            val viewer = LongArray(15)
+            for (i in full.indices) {
+                if (i % 2 == 0) full[i] = measureNanoTime { db.viewerFromGallery() }
+                viewer[i] = measureNanoTime { db.viewerPhotos() }
+                if (i % 2 != 0) full[i] = measureNanoTime { db.viewerFromGallery() }
+            }
+            fun LongArray.medianUs() = sorted()[size / 2] / 1000
+            Log.i("APM.Benchmark", "photos=2000 versions=3 runs=15 galleryMedianUs=${full.medianUs()} viewerMedianUs=${viewer.medianUs()}")
+        }
+    }
+
+    @Test
+    fun cachedScanMetadataHonorsBatchBoundariesAndReappearingUris() {
+        ApmDatabase(context, databaseName("scan-cache")).use { db ->
+            val photos = (1..1005).map(::scannedPhoto)
+            db.replaceVisibleSnapshot(photos)
+            db.replaceVisibleSnapshot(photos.drop(1))
+            val ids = photos.map { it.photoId }.toSet()
+            assertEquals(photos.size - 1, db.galleryPhotos(ids).size)
+            val rows = MatrixCursor(arrayOf(Images._ID, Images.DISPLAY_NAME, Images.MIME_TYPE, Images.SIZE,
+                Images.DATE_MODIFIED, Images.DATE_TAKEN))
+            for (photo in photos) rows.addRow(arrayOf<Any?>(photo.mediaStoreId, photo.displayName, photo.mediaType,
+                photo.byteSize, photo.modifiedSeconds, photo.dateTakenMillis))
+            var progress = 0
+            val report = MediaStoreScanner(context, db).scanSnapshot(rows) { done, total, name ->
+                assertEquals(++progress, done)
+                assertEquals(photos.size, total)
+                assertEquals(photos[done - 1].displayName, name)
+            }
+            assertEquals(photos.size, progress)
+            assertEquals(ScanReport(photos.size, 0, photos.size, 0, emptyList()), report)
+            assertEquals(ids, db.viewerPhotos().map { it.photoId }.toSet())
         }
     }
 
@@ -234,23 +286,11 @@ class ApmDatabaseTest {
             source.recycle()
         }
 
-        val overflowMessage = "request (4459 tokens) exceeds the available context size (4096 tokens)"
-        assertTrue(VlmInferencePolicy.shouldRetryContextOverflow(0, 400, overflowMessage))
-        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(1, 400, overflowMessage))
-        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, 500, overflowMessage))
+        val overflow = VlmInferencePolicy.isContextOverflow("request (4459 tokens) exceeds the available context size (4096 tokens)")
+        assertTrue(VlmInferencePolicy.shouldRetryContextOverflow(0, 400, overflow))
+        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(1, 400, overflow))
+        assertFalse(VlmInferencePolicy.shouldRetryContextOverflow(0, 500, overflow))
         assertFalse(VlmInferencePolicy.isContextOverflow("connection refused"))
-    }
-
-    private fun collectMaxLengths(value: Any?, output: MutableList<Int>) {
-        when (value) {
-            is JSONObject -> {
-                if (value.has("maxLength")) output += value.getInt("maxLength")
-                value.keys().forEach { key -> collectMaxLengths(value.opt(key), output) }
-            }
-            is JSONArray -> {
-                for (index in 0 until value.length()) collectMaxLengths(value.opt(index), output)
-            }
-        }
     }
 
     @Test
@@ -343,63 +383,11 @@ class ApmDatabaseTest {
         }
     }
 
-    private fun jsonStrings(array: JSONArray): List<String> =
-        (0 until array.length()).map(array::getString)
-
-    private fun addPhoto(database: ApmDatabase, photoId: String, uri: String, displayName: String) {
-        database.replaceVisibleSnapshot(
-            existingPhotos(database) + ScannedPhoto(
-                uri = uri,
-                mediaStoreId = photoId.first().code.toLong(),
-                photoId = photoId,
-                displayName = displayName,
-                mediaType = "image/jpeg",
-                byteSize = 100,
-                modifiedSeconds = 1,
-                dateTakenMillis = 1,
-            ),
-        )
-    }
-
-    private fun existingPhotos(database: ApmDatabase): List<ScannedPhoto> = database.readableDatabase.rawQuery(
-        """
-        SELECT uri, media_store_id, photo_id, display_name, byte_size, modified_seconds, date_taken_millis
-        FROM media_locations WHERE accessible = 1
-        """.trimIndent(),
-        null,
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) {
-                add(
-                    ScannedPhoto(
-                        uri = cursor.getString(0),
-                        mediaStoreId = cursor.getLong(1),
-                        photoId = cursor.getString(2),
-                        displayName = cursor.getString(3),
-                        mediaType = "image/jpeg",
-                        byteSize = cursor.getLong(4),
-                        modifiedSeconds = cursor.getLong(5),
-                        dateTakenMillis = if (cursor.isNull(6)) null else cursor.getLong(6),
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun addAnnotation(database: ApmDatabase, photoId: String) {
-        database.insertAnnotation(
-            photoId = photoId,
-            annotation = annotation("一张人物照片"),
-            modelName = "qwen3-vl:4b",
-            promptVersion = AnnotationContract.PROMPT_VERSION,
-        )
-    }
-
     private fun annotation(caption: String) = PhotoAnnotation(
         caption = caption,
         tags = listOf("人物"),
         visibleText = "",
-        facets = PhotoFacets("室内", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        facets = PhotoFacets("室内"),
     )
 
     private fun scannedPhoto(index: Int) = ScannedPhoto(
@@ -412,15 +400,6 @@ class ApmDatabaseTest {
         modifiedSeconds = index.toLong(),
         dateTakenMillis = index.toLong() * 1_000,
     )
-
-    private fun facetsJson(): JSONObject = JSONObject()
-        .put("daylight", "室内")
-        .put("sky", JSONArray())
-        .put("objects", JSONArray())
-        .put("people", JSONArray())
-        .put("actions", JSONArray())
-        .put("scenes", JSONArray())
-        .put("weather", JSONArray())
 
     private fun databaseName(suffix: String): String = "apm-$suffix-${System.nanoTime()}.sqlite3".also(names::add)
 }

@@ -1,17 +1,13 @@
 package com.jinof.apm
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PhotoViewerModelsTest {
     @Test
-    fun viewerItemsPreserveWallOrderAndSelectExactTappedPhoto() {
-        val photos = listOf(card("new"), card("middle"), card("old"), card("middle", "duplicate"))
-
-        val items = PhotoViewerNavigator.items(photos)
-
-        assertEquals(listOf("new", "middle", "old"), items.map(PhotoViewerItem::photoId))
+    fun viewerSelectsExactTappedPhotoBeforeUriFallback() {
+        val items = listOf("new", "middle", "old").map { PhotoViewerItem(it, "content://apm.test/$it", "$it.jpg", null) }
+        assertEquals(1, PhotoViewerNavigator.selectedIndex(items, "middle", items.last().uri))
         assertEquals(1, PhotoViewerNavigator.selectedIndex(items, "middle", ""))
         assertEquals(2, PhotoViewerNavigator.selectedIndex(items, "", "content://apm.test/old"))
         assertEquals(-1, PhotoViewerNavigator.selectedIndex(items, "missing", "content://missing"))
@@ -27,84 +23,32 @@ class PhotoViewerModelsTest {
         assertEquals(-1, PhotoViewerNavigator.next(0, 0))
     }
 
+    private fun transform(
+        zoom: Float,
+        panX: Float = 0f,
+        panY: Float = 0f,
+        current: PhotoViewerTransform = PhotoViewerTransform(),
+        viewport: Float = 1_000f,
+        width: Float = 1_000f,
+        height: Float = 2_000f,
+    ) = PhotoViewerTransformPolicy.update(current, zoom, panX, panY, viewport, viewport, width, height)
+
     @Test
     fun zoomAndPanClampToFitImageAndViewportBounds() {
-        val transformed = PhotoViewerTransformPolicy.update(
-            current = PhotoViewerTransform(),
-            zoomChange = 10f,
-            panX = 10_000f,
-            panY = -10_000f,
-            viewportWidth = 1_000f,
-            viewportHeight = 1_000f,
-            imageWidth = 1_000f,
-            imageHeight = 2_000f,
-        )
-
-        assertEquals(PhotoViewerTransformPolicy.MIN_MAX_SCALE, transformed.scale, 0f)
-        assertEquals(750f, transformed.offsetX, 0f)
-        assertEquals(-2_000f, transformed.offsetY, 0f)
-
-        val fitted = PhotoViewerTransformPolicy.update(
-            current = transformed,
-            zoomChange = 0.01f,
-            panX = 100f,
-            panY = 100f,
-            viewportWidth = 1_000f,
-            viewportHeight = 1_000f,
-            imageWidth = 1_000f,
-            imageHeight = 2_000f,
-        )
-        assertEquals(PhotoViewerTransform(), fitted)
+        val zoomed = transform(10f, 10_000f, -10_000f)
+        assertEquals(PhotoViewerTransform(PhotoViewerTransformPolicy.MIN_MAX_SCALE, 750f, -2_000f), zoomed)
+        assertEquals(PhotoViewerTransform(), transform(0.01f, 100f, 100f, zoomed))
     }
 
     @Test
     fun missingViewportCannotCreateUnboundedPan() {
-        val transformed = PhotoViewerTransformPolicy.update(
-            current = PhotoViewerTransform(offsetX = 50f, offsetY = 50f),
-            zoomChange = 2f,
-            panX = 500f,
-            panY = 500f,
-            viewportWidth = 0f,
-            viewportHeight = 0f,
-            imageWidth = 1_000f,
-            imageHeight = 500f,
-        )
-
-        assertEquals(2f, transformed.scale, 0f)
-        assertTrue(transformed.offsetX == 0f && transformed.offsetY == 0f)
+        val current = PhotoViewerTransform(offsetX = 50f, offsetY = 50f)
+        assertEquals(PhotoViewerTransform(2f), transform(2f, 500f, 500f, current, viewport = 0f, height = 500f))
     }
 
     @Test
     fun largeOriginalCanZoomToOneSourcePixelPerDisplayPixel() {
-        val maximumScale = PhotoViewerTransformPolicy.maximumScale(
-            viewportWidth = 1_000f,
-            viewportHeight = 1_000f,
-            imageWidth = 12_000f,
-            imageHeight = 3_000f,
-        )
-
-        assertEquals(12f, maximumScale, 0f)
-        val transformed = PhotoViewerTransformPolicy.update(
-            current = PhotoViewerTransform(),
-            zoomChange = 100f,
-            panX = 0f,
-            panY = 0f,
-            viewportWidth = 1_000f,
-            viewportHeight = 1_000f,
-            imageWidth = 12_000f,
-            imageHeight = 3_000f,
-        )
-        assertEquals(12f, transformed.scale, 0f)
+        assertEquals(12f, PhotoViewerTransformPolicy.maximumScale(1_000f, 1_000f, 12_000f, 3_000f), 0f)
+        assertEquals(12f, transform(100f, width = 12_000f, height = 3_000f).scale, 0f)
     }
-
-    private fun card(id: String, uriSuffix: String = id) = GalleryPhotoCard(
-        photoId = id,
-        uri = "content://apm.test/$uriSuffix",
-        displayName = "$id.jpg",
-        dateTakenMillis = null,
-        annotation = null,
-        modelName = null,
-        promptVersion = null,
-        annotatedAt = null,
-    )
 }

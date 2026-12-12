@@ -13,39 +13,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.CenterFocusStrong
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -63,7 +39,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.Executors
 
 private data class PhotoViewerUiState(
     val loading: Boolean = true,
@@ -75,33 +50,32 @@ private data class PhotoViewerUiState(
         get() = photos.getOrNull(selectedIndex)
 }
 
-private sealed interface ViewerImageLoadState {
-    data object Loading : ViewerImageLoadState
-
-    data class Loaded(val bitmap: Bitmap) : ViewerImageLoadState
-
-    data class Failed(val message: String) : ViewerImageLoadState
-}
-
 class PhotoViewerActivity : ComponentActivity() {
-    private lateinit var database: ApmDatabase
-    private val executor = Executors.newSingleThreadExecutor()
     private var state by mutableStateOf(PhotoViewerUiState())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableApmEdgeToEdge()
-        database = ApmDatabase(applicationContext)
+        fun requested(key: String) = savedInstanceState?.getString(key) ?: intent.getStringExtra(key).orEmpty()
+        val id = requested(EXTRA_PHOTO_ID)
+        val uri = requested(EXTRA_URI)
         setContent {
+            LaunchedEffect(Unit) {
+                state = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val photos = ApmDatabase(applicationContext).use { it.viewerPhotos() }
+                        val index = PhotoViewerNavigator.selectedIndex(photos, id, uri)
+                        check(index >= 0) { "这张照片当前不可访问，请返回照片墙重新授权。" }
+                        PhotoViewerUiState(loading = false, photos = photos, selectedIndex = index)
+                    }.getOrElse { PhotoViewerUiState(loading = false, error = it.message ?: "无法读取照片。") }
+                }
+            }
             ApmTheme {
-                PhotoViewerScreen(
-                    state = state,
-                    onBack = ::finish,
-                    onSelect = ::selectPhoto,
-                )
+                PhotoViewerScreen(state, ::finish) { index ->
+                    if (index in state.photos.indices) state = state.copy(selectedIndex = index)
+                }
             }
         }
-        loadPhotos(savedInstanceState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -109,49 +83,6 @@ class PhotoViewerActivity : ComponentActivity() {
         state.selectedPhoto?.let { photo ->
             outState.putString(EXTRA_PHOTO_ID, photo.photoId)
             outState.putString(EXTRA_URI, photo.uri)
-        }
-    }
-
-    override fun onDestroy() {
-        executor.shutdownNow()
-        database.close()
-        super.onDestroy()
-    }
-
-    private fun loadPhotos(selection: Bundle?) {
-        val requestedPhotoId = selection?.getString(EXTRA_PHOTO_ID)
-            ?: intent.getStringExtra(EXTRA_PHOTO_ID).orEmpty()
-        val requestedUri = selection?.getString(EXTRA_URI) ?: intent.getStringExtra(EXTRA_URI).orEmpty()
-        executor.execute {
-            runCatching {
-                val photos = PhotoViewerNavigator.items(database.galleryPhotos())
-                val selectedIndex = PhotoViewerNavigator.selectedIndex(
-                    photos = photos,
-                    requestedPhotoId = requestedPhotoId,
-                    requestedUri = requestedUri,
-                )
-                check(selectedIndex >= 0) { "这张照片当前不可访问，请返回照片墙重新授权。" }
-                PhotoViewerUiState(
-                    loading = false,
-                    photos = photos,
-                    selectedIndex = selectedIndex,
-                )
-            }.onSuccess { loaded ->
-                runOnUiThread { state = loaded }
-            }.onFailure { error ->
-                runOnUiThread {
-                    state = PhotoViewerUiState(
-                        loading = false,
-                        error = error.message ?: "无法读取照片。",
-                    )
-                }
-            }
-        }
-    }
-
-    private fun selectPhoto(index: Int) {
-        if (index in state.photos.indices && index != state.selectedIndex) {
-            state = state.copy(selectedIndex = index)
         }
     }
 
@@ -258,7 +189,7 @@ private fun PhotoViewerScreen(
                         modifier = Modifier.testTag("photo_viewer_previous"),
                     ) {
                         Icon(
-                            Icons.Outlined.ChevronLeft,
+                            ImageVector.vectorResource(R.drawable.ic_chevron_left),
                             contentDescription = "上一张照片",
                             tint = if (state.selectedIndex > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
                             modifier = Modifier.size(32.dp),
@@ -276,7 +207,7 @@ private fun PhotoViewerScreen(
                         modifier = Modifier.testTag("photo_viewer_next"),
                     ) {
                         Icon(
-                            Icons.Outlined.ChevronRight,
+                            ImageVector.vectorResource(R.drawable.ic_chevron_right),
                             contentDescription = "下一张照片",
                             tint = if (state.selectedIndex < state.photos.lastIndex) {
                                 MaterialTheme.colorScheme.onSurface
@@ -295,38 +226,26 @@ private fun PhotoViewerScreen(
 @Composable
 private fun ZoomableViewerImage(photo: PhotoViewerItem, decodeLock: Mutex) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val loadState by produceState<ViewerImageLoadState>(
-        initialValue = ViewerImageLoadState.Loading,
-        key1 = photo.photoId,
-        key2 = photo.uri,
-    ) {
+    val image by produceState<Result<Bitmap>?>(null, photo) {
         value = decodeLock.withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    ViewerImageLoadState.Loaded(
-                        loadOriginalViewerBitmap(context.contentResolver, Uri.parse(photo.uri)),
-                    )
-                }.getOrElse { error ->
-                    ViewerImageLoadState.Failed(error.message ?: "照片读取失败。")
-                }
+                runCatching { loadOriginalViewerBitmap(context.contentResolver, Uri.parse(photo.uri)) }
             }
         }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        when (val image = loadState) {
-            ViewerImageLoadState.Loading -> CircularProgressIndicator(
+        val result = image
+        when {
+            result == null -> CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("photo_viewer_image_loading"),
             )
-            is ViewerImageLoadState.Failed -> ViewerError(
-                message = "无法在 APM 内读取这张照片：${image.message}",
+            result.isFailure -> ViewerError(
+                message = "无法在 APM 内读取这张照片：${result.exceptionOrNull()?.message ?: "照片读取失败。"}",
                 modifier = Modifier.testTag("photo_viewer_image_error"),
             )
-            is ViewerImageLoadState.Loaded -> ZoomableBitmap(
-                photo = photo,
-                bitmap = image.bitmap,
-            )
+            else -> ZoomableBitmap(photo, result.getOrThrow())
         }
     }
 }
@@ -369,7 +288,8 @@ private fun ZoomableBitmap(photo: PhotoViewerItem, bitmap: Bitmap) {
                 .transformable(transformableState)
                 .testTag("photo_viewer_image"),
         )
-        if (transform.scale > PhotoViewerTransformPolicy.MIN_SCALE) {
+        val zoomed by remember { derivedStateOf { transform.scale > PhotoViewerTransformPolicy.MIN_SCALE } }
+        if (zoomed) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = MaterialTheme.shapes.large,
@@ -380,7 +300,7 @@ private fun ZoomableBitmap(photo: PhotoViewerItem, bitmap: Bitmap) {
                     modifier = Modifier.testTag("photo_viewer_reset_zoom"),
                 ) {
                     Icon(
-                        Icons.Outlined.CenterFocusStrong,
+                        ImageVector.vectorResource(R.drawable.ic_center_focus_strong),
                         contentDescription = "适合屏幕",
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
@@ -398,7 +318,7 @@ private fun ViewerError(message: String, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
-            Icons.Outlined.PhotoLibrary,
+            ImageVector.vectorResource(R.drawable.ic_photo_library),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(48.dp),
@@ -421,9 +341,7 @@ internal fun loadOriginalViewerBitmap(
     }
 }
 
-private fun formatViewerCaptureDate(value: Long?): String {
-    if (value == null) return "拍摄时间未记录"
-    return Instant.ofEpochMilli(value)
-        .atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm", Locale.CHINA))
-}
+private val viewerDateFormat = DateTimeFormatter.ofPattern("yyyy年M月d日 HH:mm", Locale.CHINA)
+
+private fun formatViewerCaptureDate(value: Long?) =
+    value?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(viewerDateFormat) } ?: "拍摄时间未记录"

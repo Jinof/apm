@@ -4,48 +4,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraintsScope
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PointMode
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.findRootCoordinates
@@ -53,14 +29,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineStart
@@ -118,13 +89,14 @@ internal fun PhotoWallScrubber(
         }
         val enabled = photoCount > 0 && travel > 0.dp && (grid.canScrollBackward || grid.canScrollForward)
         var dragFraction by remember(grid, photoCount) { mutableStateOf<Float?>(null) }
-        val centerY = top + travel * (dragFraction ?: progress)
-        val currentProgress by rememberUpdatedState(progress)
+        // Observe the scroll position in placement and drawing, not the photo grid composition.
+        val centerY = { top + travel * (dragFraction ?: progress) }
+        val currentProgress by rememberUpdatedState { progress }
         val gesture = Modifier.pointerInput(grid, photoCount, enabled, centerX, top, travel, touchWidth, touchHeight) {
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                val grabOffset = down.position.y - (top.toPx() + travel.toPx() * currentProgress)
+                val grabOffset = down.position.y - (top.toPx() + travel.toPx() * currentProgress())
                 if (abs(down.position.x - centerX.toPx()) > touchWidth.toPx() / 2 ||
                     abs(grabOffset) > touchHeight.toPx() / 2) return@awaitEachGesture
                 // A tap can still reach the search button where it crosses the track.
@@ -151,8 +123,9 @@ internal fun PhotoWallScrubber(
             Box(Modifier.fillMaxSize().then(glass)) { wall.content { dragFraction != null } }
             if (photoCount > 0) {
                 Box(
-                    Modifier.absoluteOffset(x = centerX - touchWidth / 2, y = centerY - touchHeight / 2)
-                        .size(touchWidth, touchHeight).testTag("photo_wall_scrubber")
+                    Modifier.absoluteOffset {
+                        IntOffset((centerX - touchWidth / 2).roundToPx(), (centerY() - touchHeight / 2).roundToPx())
+                    }.size(touchWidth, touchHeight).testTag("photo_wall_scrubber")
                         .then(if (enabled) Modifier.pointerInput(Unit) {
                             // The thumb owns this tap, so a tile beneath it cannot open the viewer.
                             awaitEachGesture { awaitFirstDown().consume() }
@@ -179,10 +152,11 @@ internal fun PhotoWallScrubber(
     }
 }
 
-private fun Modifier.diffuseBehindThumb(x: Dp, y: Dp, width: Dp, height: Dp) = drawWithCache {
+private fun Modifier.diffuseBehindThumb(x: Dp, centerY: () -> Dp, width: Dp, height: Dp) = drawWithCache {
     val halfWidth = width.toPx() / 2f
     val halfHeight = height.toPx() / 2f
-    val bounds = Rect(x.toPx() - halfWidth, y.toPx() - halfHeight, x.toPx() + halfWidth, y.toPx() + halfHeight)
+    val y = centerY().toPx()
+    val bounds = Rect(x.toPx() - halfWidth, y - halfHeight, x.toPx() + halfWidth, y + halfHeight)
     val pill = Path().apply { addRoundRect(RoundRect(bounds, CornerRadius(minOf(halfWidth, halfHeight)))) }
     val radius = minOf(2.dp.toPx(), halfWidth, halfHeight)
     val samples = listOf(Offset(-radius, 0f), Offset(radius, 0f), Offset(0f, -radius), Offset(0f, radius))

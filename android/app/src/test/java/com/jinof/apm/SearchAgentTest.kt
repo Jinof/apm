@@ -72,7 +72,7 @@ class SearchAgentTest {
             caption = id,
             tags = listOf(id),
             visibleText = "",
-            facets = PhotoFacets("天亮", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+            facets = PhotoFacets("天亮"),
         ),
         modelName = "model",
         promptVersion = "prompt",

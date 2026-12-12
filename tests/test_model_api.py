@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import io
 import json
 import os
@@ -17,43 +16,27 @@ from unittest.mock import Mock, patch
 from apm.cli import build_parser, main
 from apm.db import connect, initialize, search
 from apm.model import (
-    MAX_RESPONSE_BYTES,
-    ChatCompletionsClient,
-    ModelError,
-    annotation_schema,
-    validate_annotation,
+    MAX_RESPONSE_BYTES, ChatCompletionsClient, ModelError, annotation_schema, validate_annotation,
 )
 from apm.scanner import scan_library
 from apm.service import TagReport, tag_photos
 
 
-def annotation_payload() -> dict:
+def annotation_payload(**facets) -> dict:
     return {
-        "caption": "公园中的一只狗",
-        "tags": ["公园", "狗"],
-        "visible_text": "",
+        "caption": "公园中的一只狗", "tags": ["公园", "狗"], "visible_text": "",
         "facets": {
-            "daylight": "天亮",
-            "sky": [],
+            "daylight": "天亮", "sky": [], "people": [], "actions": [], "scenes": ["公园"], "weather": [],
             "objects": [{"name": "狗", "count": 1, "attributes": []}],
-            "people": [],
-            "actions": [],
-            "scenes": ["公园"],
-            "weather": [],
+            **facets,
         },
     }
 
 
-def completion(annotation: object | None = None) -> dict:
-    return {
-        "choices": [{
-            "finish_reason": "stop",
-            "message": {
-                "role": "assistant",
-                "content": json.dumps(annotation if annotation is not None else annotation_payload()),
-            },
-        }],
-    }
+def completion(annotation: object | None = None, *, reason="stop", **fields) -> dict:
+    content = json.dumps(annotation_payload() if annotation is None else annotation)
+    message = {"role": "assistant", "content": content, **fields}
+    return {"choices": [{"finish_reason": reason, "message": message}]}
 
 
 class ModelApiTest(unittest.TestCase):
@@ -95,11 +78,7 @@ class ModelApiTest(unittest.TestCase):
         self.assertFalse(payload["stream"])
         self.assertEqual(payload["response_format"], {
             "type": "json_schema",
-            "json_schema": {
-                "name": "photo_annotation",
-                "strict": True,
-                "schema": annotation_schema(),
-            },
+            "json_schema": {"name": "photo_annotation", "strict": True, "schema": annotation_schema()},
         })
         content = payload["messages"][0]["content"]
         self.assertEqual(content[0]["type"], "text")
@@ -155,15 +134,11 @@ class ModelApiTest(unittest.TestCase):
                                   api_key="secret\r\ninjected-header")
 
     def test_malformed_refused_or_incomplete_completions_fail(self) -> None:
-        refused = completion()
-        refused["choices"][0]["message"]["refusal"] = "private response detail"
-        truncated = completion()
-        truncated["choices"][0]["finish_reason"] = "length"
-        structured_content = completion()
-        structured_content["choices"][0]["message"]["content"] = []
-        for payload in (b"not json", b"\xff", [], {}, {"choices": []}, {"choices": [None]},
-                        {"choices": [{"finish_reason": "stop", "message": []}]},
-                        completion([]), completion({}), refused, truncated, structured_content):
+        for payload in (
+            b"not json", b"\xff", [], {}, {"choices": []}, {"choices": [None]},
+            {"choices": [{"finish_reason": "stop", "message": []}]}, completion([]), completion({}),
+            completion(refusal="private response detail"), completion(reason="length"), completion(content=[]),
+        ):
             with self.subTest(payload=payload):
                 self.respond(payload)
                 with self.assertRaises(ModelError):
@@ -175,22 +150,21 @@ class ModelApiTest(unittest.TestCase):
             self.client.annotate(self.photo)
 
     def test_failures_do_not_echo_secrets_or_server_response(self) -> None:
+        private = "test-secret private server response"
         for failure in (
-            urllib.error.HTTPError("https://host", 401, "test-secret", {},
-                                   io.BytesIO(b"test-secret private server response")),
-            urllib.error.URLError("test-secret private server response"),
+            urllib.error.HTTPError("https://host", 401, "test-secret", {}, io.BytesIO(private.encode())),
+            urllib.error.URLError(private),
+            {"error": private},
         ):
             with self.subTest(failure=type(failure).__name__):
-                opener = self.respond(completion())
-                opener.open.side_effect = failure
+                if isinstance(failure, Exception):
+                    self.respond(completion()).open.side_effect = failure
+                else:
+                    self.respond(failure)
                 with self.assertRaises(ModelError) as raised:
                     self.client.annotate(self.photo)
                 self.assertNotIn("test-secret", str(raised.exception))
                 self.assertNotIn("private server response", str(raised.exception))
-        self.respond({"error": "test-secret private server response"})
-        with self.assertRaises(ModelError) as raised:
-            self.client.annotate(self.photo)
-        self.assertNotIn("test-secret", str(raised.exception))
 
     def test_http_redirect_never_forwards_photo_or_key(self) -> None:
         received = []
@@ -233,16 +207,14 @@ class ModelApiTest(unittest.TestCase):
             scan_library(connection, self.root)
             self.respond(completion())
             self.assertEqual(tag_photos(connection, self.client).annotated, 1)
-            before = [tuple(row) for row in connection.execute("SELECT * FROM photo_annotations")]
-            broken = annotation_payload()
-            broken["facets"]["daylight"] = []
-            self.respond(completion(broken))
+            before = connection.execute("SELECT * FROM photo_annotations").fetchall()
+            self.respond(completion(annotation_payload(daylight=[])))
 
             report = tag_photos(connection, self.client, force=True)
 
             self.assertEqual(report.annotated, 0)
             self.assertEqual(len(report.errors), 1)
-            self.assertEqual([tuple(row) for row in connection.execute("SELECT * FROM photo_annotations")], before)
+            self.assertEqual(connection.execute("SELECT * FROM photo_annotations").fetchall(), before)
             self.assertEqual(len(search(connection, "公园")), 1)
 
     def test_strict_schema_declares_types_and_all_object_fields(self) -> None:
@@ -261,21 +233,14 @@ class ModelApiTest(unittest.TestCase):
         validate_schema(annotation_schema())
 
     def test_invalid_enum_types_are_model_errors(self) -> None:
-        base = annotation_payload()
-        variants = []
         for invalid in ([], {}):
-            value = copy.deepcopy(base)
-            value["facets"]["daylight"] = invalid
-            variants.append(value)
-            value = copy.deepcopy(base)
-            value["facets"]["people"] = [{"presentation": invalid, "count": 1}]
-            variants.append(value)
-            value = copy.deepcopy(base)
-            value["recognized_subjects"] = [{"name": "pet", "kind": invalid}]
-            variants.append(value)
-        for value in variants:
-            with self.subTest(value=value), self.assertRaises(ModelError):
-                validate_annotation(value)
+            for value in (
+                annotation_payload(daylight=invalid),
+                annotation_payload(people=[{"presentation": invalid, "count": 1}]),
+                {**annotation_payload(), "recognized_subjects": [{"name": "pet", "kind": invalid}]},
+            ):
+                with self.subTest(value=value), self.assertRaises(ModelError):
+                    validate_annotation(value)
 
     def test_cli_configuration_is_explicit_and_key_is_environment_only(self) -> None:
         with patch.dict(os.environ, {}, clear=True):

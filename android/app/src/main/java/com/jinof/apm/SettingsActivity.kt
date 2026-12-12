@@ -201,33 +201,13 @@ private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: 
             Checkbox(checked = config.allowRemote, onCheckedChange = null, enabled = enabled)
             Text("允许将照片和搜索请求发送到此 API", modifier = Modifier.padding(start = 12.dp))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("并发度", modifier = Modifier.weight(1f))
-                OutlinedButton(shape = RectangleShape, enabled = enabled && config.concurrency > 1,
-                    onClick = { editor.edit(config.copy(concurrency = config.concurrency - 1)) },
-                    modifier = Modifier.testTag("decrease_api_concurrency")) { Text("减少") }
-                Text(config.concurrency.toString(), modifier = Modifier.testTag("api_concurrency"))
-                OutlinedButton(shape = RectangleShape, enabled = enabled && config.concurrency < 8,
-                    onClick = { editor.edit(config.copy(concurrency = config.concurrency + 1)) },
-                    modifier = Modifier.testTag("increase_api_concurrency")) { Text("增加") }
-            }
-            Text("同时发送 1–8 个标注请求，默认 8。每个请求的照片数量由下面的合并张数决定。",
-                style = MaterialTheme.typography.bodySmall)
+        CountSetting("并发度", "api_concurrency", "api_concurrency", config.concurrency, enabled,
+            "同时发送 1–8 个标注请求，默认 8。每个请求的照片数量由下面的合并张数决定。") {
+            editor.edit(config.copy(concurrency = it))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("合并张数", modifier = Modifier.weight(1f))
-                OutlinedButton(shape = RectangleShape, enabled = enabled && config.mergeCount > 1,
-                    onClick = { editor.edit(config.copy(mergeCount = config.mergeCount - 1)) },
-                    modifier = Modifier.testTag("decrease_merge_count")) { Text("减少") }
-                Text(config.mergeCount.toString(), modifier = Modifier.testTag("api_merge_count"))
-                OutlinedButton(shape = RectangleShape, enabled = enabled && config.mergeCount < 8,
-                    onClick = { editor.edit(config.copy(mergeCount = config.mergeCount + 1)) },
-                    modifier = Modifier.testTag("increase_merge_count")) { Text("增加") }
-            }
-            Text("默认 1 张。可将最多 8 张照片合成带编号的缩略图，一次请求分别标注。合并越多，单张细节越少，完整返回也可能更久。",
-                style = MaterialTheme.typography.bodySmall)
+        CountSetting("合并张数", "merge_count", "api_merge_count", config.mergeCount, enabled,
+            "默认 1 张。可将最多 8 张照片合成带编号的缩略图，一次请求分别标注。合并越多，单张细节越少，完整返回也可能更久。") {
+            editor.edit(config.copy(mergeCount = it))
         }
         Button(shape = RectangleShape, enabled = enabled, onClick = onSave, modifier = Modifier.fillMaxWidth().testTag("save_settings")) { Text("保存 API 设置") }
         Text(status, modifier = Modifier.testTag("api_settings_status"))
@@ -248,6 +228,23 @@ private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: 
                 onClick = onDelete, modifier = Modifier.testTag("delete_api_profile")) { Text("删除此配置") }
             if (draft.id == editor.profiles.activeProfileId) Text("如需删除，请先启用其他配置。", style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+@Composable
+private fun CountSetting(
+    label: String, tag: String, valueTag: String, count: Int, enabled: Boolean, hint: String, change: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(label, modifier = Modifier.weight(1f))
+            OutlinedButton(shape = RectangleShape, enabled = enabled && count > 1,
+                onClick = { change(count - 1) }, modifier = Modifier.testTag("decrease_$tag")) { Text("减少") }
+            Text(count.toString(), modifier = Modifier.testTag(valueTag))
+            OutlinedButton(shape = RectangleShape, enabled = enabled && count < 8,
+                onClick = { change(count + 1) }, modifier = Modifier.testTag("increase_$tag")) { Text("增加") }
+        }
+        Text(hint, style = MaterialTheme.typography.bodySmall)
     }
 }
 

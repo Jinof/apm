@@ -60,11 +60,28 @@ class AppUiStateTest {
         assertFalse(state.suggestions.contains("不确定"))
     }
 
+    @Test fun outOfOrderBatchesLeavePreviousGallerySnapshotsIntact() {
+        val original = List(1000) { GalleryPhotoCard("p$it", "u$it", "$it", null) }
+        val gallery = AnnotationGallery(original)
+        val dog = PhotoAnnotation("狗", emptyList(), "", PhotoFacets("室内"))
+        val first = gallery.applyBatch(listOf("p999" to dog), "model", "v1", "t1")
+        val next = gallery.applyBatch(listOf("p17" to dog, "p0" to dog.copy(caption = "猫")), "model", "v1", "t2")
+        assertEquals(original.map { it.photoId }, next.map { it.photoId })
+        assertTrue(original.all { it.annotation == null })
+        assertEquals(1, first.count { it.annotation != null })
+        assertTrue(first.last() === next.last() && original[500] === next[500])
+        assertEquals("t1", next.last().annotatedAt)
+        assertEquals("t2", next[17].annotatedAt)
+        assertEquals("猫", next.first().annotation?.caption)
+        val last = gallery.applyBatch(listOf("p127" to dog, "p128" to dog, "absent" to dog), "model", "v1", "t3")
+        assertEquals(setOf("absent"), gallery.missing)
+        assertEquals(5, last.count { it.annotation != null })
+        assertTrue(next[127].annotation == null && next[128].annotation == null)
+    }
+
     @Test
     fun tagDirectoryCountsEveryAnnotatedPhotoOnceAndOrdersTiesByLabel() {
-        val base = PhotoAnnotation("描述", emptyList(), "", PhotoFacets(
-            "室内", emptyList(), emptyList(), emptyList(), emptyList(), listOf("场景"), emptyList(),
-        ))
+        val base = PhotoAnnotation("描述", emptyList(), "", PhotoFacets("室内", scenes = listOf("场景")))
         val photos = (0..501).map { index ->
             val tags = when (index) {
                 0 -> listOf(" Park ", "park", "公园", "")
@@ -75,6 +92,10 @@ class AppUiStateTest {
             GalleryPhotoCard("p$index", "content://apm.test/$index", "p$index", null,
                 base.copy(tags = tags).takeUnless { index == 501 }, null, null, null)
         }
+        val search = SearchAvailability.fromGallery(photos)
+        assertEquals(501, search.annotationCount)
+        assertFalse("末尾才出现" in search.suggestions)
+        assertTrue("Park" in SuggestionBuilder.from(listOf(base.copy(tags = listOf(" Park ", "PARK")))))
         val counts = countGalleryTags(photos)
         assertEquals(TagCount("公园", 500), counts.first())
         assertEquals(15, counts.size)

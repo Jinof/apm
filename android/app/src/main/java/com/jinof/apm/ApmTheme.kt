@@ -58,49 +58,17 @@ internal fun ComponentActivity.enableApmEdgeToEdge() {
     enableEdgeToEdge(statusBarStyle = whiteBar, navigationBarStyle = whiteBar)
 }
 
+private fun textStyle(size: Int, height: Int, weight: FontWeight = FontWeight.SemiBold) =
+    TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = weight, fontSize = size.sp, lineHeight = height.sp)
+
 private val ApmTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 36.sp,
-        lineHeight = 44.sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
+    displaySmall = textStyle(36, 44),
+    headlineSmall = textStyle(24, 32),
+    titleLarge = textStyle(22, 28),
+    titleMedium = textStyle(16, 24),
+    bodyLarge = textStyle(16, 24, FontWeight.Normal),
+    bodyMedium = textStyle(14, 20, FontWeight.Normal),
+    labelLarge = textStyle(14, 20),
 )
 
 private val ApmShapes = Shapes(

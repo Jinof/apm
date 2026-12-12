@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,6 +79,10 @@ class SearchResult:
     annotated_at: str
 
 
+def default_db_path() -> Path:
+    return Path(os.getenv("APM_DB") or "~/.apm/apm.sqlite3").expanduser()
+
+
 def connect(db_path: Path | str) -> sqlite3.Connection:
     path = Path(db_path).expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,27 +94,12 @@ def connect(db_path: Path | str) -> sqlite3.Connection:
 
 def initialize(connection: sqlite3.Connection) -> None:
     connection.executescript(SCHEMA)
-    columns = {
-        row["name"]
-        for row in connection.execute("PRAGMA table_info(photo_annotations)").fetchall()
-    }
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(photo_annotations)")}
     if "facets_json" not in columns:
-        default_facets = json.dumps(
-            {
-                "daylight": "不确定",
-                "sky": [],
-                "objects": [],
-                "people": [],
-                "actions": [],
-                "scenes": [],
-                "weather": [],
-            },
-            ensure_ascii=False,
-        )
-        escaped_default = default_facets.replace("'", "''")
+        default = json.dumps(facets_as_dict(PhotoFacets()), ensure_ascii=False)
         connection.execute(
             "ALTER TABLE photo_annotations "
-            f"ADD COLUMN facets_json TEXT NOT NULL DEFAULT '{escaped_default}'"
+            f"ADD COLUMN facets_json TEXT NOT NULL DEFAULT '{default}'"
         )
     if "recognized_subjects_json" not in columns:
         connection.execute(
@@ -134,7 +124,6 @@ def insert_annotation(
     recognized_subjects: Iterable[RecognizedSubject] = (),
 ) -> int:
     normalized_tags = list(tags)
-    serialized_facets = facets_as_dict(facets)
     serialized_subjects = [
         {"name": subject.name, "kind": subject.kind} for subject in recognized_subjects
     ]
@@ -152,25 +141,21 @@ def insert_annotation(
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                photo_id,
-                caption,
-                json.dumps(normalized_tags, ensure_ascii=False),
-                json.dumps(serialized_facets, ensure_ascii=False),
-                visible_text,
+                photo_id, caption, json.dumps(normalized_tags, ensure_ascii=False),
+                json.dumps(facets_as_dict(facets), ensure_ascii=False), visible_text,
                 json.dumps(serialized_subjects, ensure_ascii=False),
-                model_provider,
-                model_name,
-                prompt_version,
-                created_at,
+                model_provider, model_name, prompt_version, created_at,
             ),
         )
         annotation_id = int(cursor.lastrowid)
-        connection.execute("DELETE FROM photo_search WHERE photo_id = ?", (photo_id,))
+        # FTS5 photo_id is unindexed. Avoid scanning it on every first annotation.
+        if connection.execute(
+            "SELECT 1 FROM photo_annotations WHERE photo_id = ? AND id < ? LIMIT 1",
+            (photo_id, annotation_id),
+        ).fetchone():
+            connection.execute("DELETE FROM photo_search WHERE photo_id = ?", (photo_id,))
         connection.execute(
-            """
-            INSERT INTO photo_search(photo_id, caption, tags, visible_text)
-            VALUES (?, ?, ?, ?)
-            """,
+            "INSERT INTO photo_search(photo_id, caption, tags, visible_text) VALUES (?, ?, ?, ?)",
             (photo_id, caption, " ".join(index_terms), visible_text),
         )
     return annotation_id
@@ -183,79 +168,31 @@ def search(connection: sqlite3.Connection, query: str, limit: int = 20) -> list[
     if limit < 1:
         raise ValueError("limit 必须大于 0")
 
-    escaped = (
-        normalized_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    )
-    like = f"%{escaped}%"
-    latest_sql = """
-        WITH latest AS (
-            SELECT annotation.*
-            FROM photo_annotations AS annotation
-            JOIN (
-                SELECT photo_id, MAX(id) AS id
-                FROM photo_annotations
-                GROUP BY photo_id
-            ) AS newest ON newest.id = annotation.id
-        )
-        SELECT photo_id
-        FROM latest
-        WHERE caption LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR tags_json LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR facets_json LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR visible_text LIKE ? ESCAPE '\\' COLLATE NOCASE
-           OR recognized_subjects_json LIKE ? ESCAPE '\\' COLLATE NOCASE
-    """
-    matching_ids = {
-        row["photo_id"]
-        for row in connection.execute(latest_sql, (like, like, like, like, like)).fetchall()
-    }
-
-    fts_query = _make_fts_query(normalized_query)
-    if fts_query:
-        matching_ids.update(
-            row["photo_id"]
-            for row in connection.execute(
-                "SELECT photo_id FROM photo_search WHERE photo_search MATCH ?",
-                (fts_query,),
-            ).fetchall()
-        )
-
-    if not matching_ids:
-        return []
-
-    placeholders = ",".join("?" for _ in matching_ids)
+    escaped = normalized_query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    tokens = (token.replace('"', '""') for token in normalized_query.split())
+    fts = " AND ".join(f'"{token}"' for token in tokens)
+    # Seek once per asset using (photo_id, id DESC), then expand only matching, live paths.
     rows = connection.execute(
-        f"""
-        WITH latest AS (
-            SELECT annotation.*
-            FROM photo_annotations AS annotation
-            JOIN (
-                SELECT photo_id, MAX(id) AS id
-                FROM photo_annotations
-                GROUP BY photo_id
-            ) AS newest ON newest.id = annotation.id
+        r"""
+        SELECT a.*, l.path
+        FROM photo_assets p
+        JOIN photo_annotations a ON a.id = (
+            SELECT id FROM photo_annotations WHERE photo_id = p.id ORDER BY id DESC LIMIT 1
         )
-        SELECT
-            latest.photo_id,
-            location.path,
-            latest.caption,
-            latest.tags_json,
-            latest.facets_json,
-            latest.visible_text,
-            latest.recognized_subjects_json,
-            latest.model_provider,
-            latest.model_name,
-            latest.prompt_version,
-            latest.created_at
-        FROM latest
-        JOIN photo_locations AS location ON location.photo_id = latest.photo_id
-        WHERE location.present = 1
-          AND latest.photo_id IN ({placeholders})
-        ORDER BY latest.id DESC, location.path ASC
-        LIMIT ?
+        CROSS JOIN photo_locations l ON l.photo_id = a.photo_id AND l.present = 1
+        WHERE (
+            a.caption LIKE ?1 ESCAPE '\'
+            OR a.tags_json LIKE ?1 ESCAPE '\'
+            OR a.facets_json LIKE ?1 ESCAPE '\'
+            OR a.visible_text LIKE ?1 ESCAPE '\'
+            OR a.recognized_subjects_json LIKE ?1 ESCAPE '\'
+            OR a.photo_id IN (SELECT photo_id FROM photo_search WHERE photo_search MATCH ?2)
+        )
+        ORDER BY a.id DESC, l.path
+        LIMIT ?3
         """,
-        (*sorted(matching_ids), limit),
-    ).fetchall()
+        (f"%{escaped}%", fts, limit),
+    )
     return [
         SearchResult(
             photo_id=row["photo_id"],
@@ -272,10 +209,3 @@ def search(connection: sqlite3.Connection, query: str, limit: int = 20) -> list[
         )
         for row in rows
     ]
-
-
-def _make_fts_query(query: str) -> str:
-    tokens = [token for token in query.split() if token]
-    if not tokens:
-        return ""
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)

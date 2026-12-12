@@ -5,9 +5,10 @@ import json
 import math
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from ipaddress import ip_address
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import urlparse
 
 
@@ -15,88 +16,44 @@ PROMPT_VERSION = "photo-annotation-zh-v4"
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
-STRING_ARRAY = {"type": "array", "items": {"type": "string"}}
+DAYLIGHT = ("天亮", "天黑", "日出日落", "室内", "不确定")
+PRESENTATIONS = ("男性呈现", "女性呈现", "儿童", "多人混合", "不确定")
 
-ANNOTATION_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "caption": {
-            "type": "string",
-            "description": "一句简洁、客观的中文照片描述",
-        },
-        "tags": {
-            "type": "array",
-            "items": {"type": "string"},
-            "maxItems": 40,
-            "description": "适合搜索的中文概念、场景、物体、活动与可见专有名词",
-        },
-        "visible_text": {
-            "type": "string",
-            "description": "照片中清晰可辨的原文；没有则为空字符串",
-        },
-        "facets": {
-            "type": "object",
-            "properties": {
-                "daylight": {
-                    "type": "string",
-                    "enum": ["天亮", "天黑", "日出日落", "室内", "不确定"]
-                },
-                "sky": {**STRING_ARRAY, "maxItems": 10},
-                "objects": {
-                    "type": "array",
-                    "maxItems": 30,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "count": {"type": "integer", "minimum": 1},
-                            "attributes": {**STRING_ARRAY, "maxItems": 10},
-                        },
-                        "required": ["name", "count", "attributes"],
-                        "additionalProperties": False,
-                    },
-                },
-                "people": {
-                    "type": "array",
-                    "maxItems": 10,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "presentation": {
-                                "type": "string",
-                                "enum": [
-                                    "男性呈现",
-                                    "女性呈现",
-                                    "儿童",
-                                    "多人混合",
-                                    "不确定",
-                                ]
-                            },
-                            "count": {"type": "integer", "minimum": 1},
-                        },
-                        "required": ["presentation", "count"],
-                        "additionalProperties": False,
-                    },
-                },
-                "actions": {**STRING_ARRAY, "maxItems": 20},
-                "scenes": {**STRING_ARRAY, "maxItems": 10},
-                "weather": {**STRING_ARRAY, "maxItems": 10},
-            },
-            "required": [
-                "daylight",
-                "sky",
-                "objects",
-                "people",
-                "actions",
-                "scenes",
-                "weather",
-            ],
-            "additionalProperties": False,
-        },
-    },
-    "required": ["caption", "tags", "visible_text", "facets"],
-    "additionalProperties": False,
-}
+
+def _object(**properties: dict) -> dict:
+    return {
+        "type": "object", "properties": properties,
+        "required": list(properties), "additionalProperties": False,
+    }
+
+
+def _array(maximum: int, items: dict | None = None) -> dict:
+    return {"type": "array", "items": items or {"type": "string"}, "maxItems": maximum}
+
+
+def annotation_schema() -> dict[str, object]:
+    return _object(
+        caption={"type": "string", "description": "一句简洁、客观的中文照片描述"},
+        tags={**_array(40), "description": "适合搜索的中文概念、场景、物体、活动与可见专有名词"},
+        visible_text={"type": "string", "description": "照片中清晰可辨的原文；没有则为空字符串"},
+        facets=_object(
+            daylight={"type": "string", "enum": list(DAYLIGHT)},
+            sky=_array(10),
+            objects=_array(30, _object(
+                name={"type": "string"},
+                count={"type": "integer", "minimum": 1},
+                attributes=_array(10),
+            )),
+            people=_array(10, _object(
+                presentation={"type": "string", "enum": list(PRESENTATIONS)},
+                count={"type": "integer", "minimum": 1},
+            )),
+            actions=_array(20),
+            scenes=_array(10),
+            weather=_array(10),
+        ),
+    )
+
 
 ANNOTATION_PROMPT = """你是私人相册检索系统的照片标注器。只描述图中可见内容，不猜测人物或宠物身份、关系、地点、族裔、健康等敏感属性。
 人物的男性/女性标签只表示可见外观呈现，不代表实际性别；无法判断时必须输出“不确定”。数量看不清时按明确可见的最小数量记录。
@@ -131,13 +88,13 @@ class RecognizedSubject:
 
 @dataclass(frozen=True)
 class PhotoFacets:
-    daylight: str
-    sky: tuple[str, ...]
-    objects: tuple[CountedObject, ...]
-    people: tuple[PresentedPeople, ...]
-    actions: tuple[str, ...]
-    scenes: tuple[str, ...]
-    weather: tuple[str, ...]
+    daylight: str = "不确定"
+    sky: tuple[str, ...] = ()
+    objects: tuple[CountedObject, ...] = ()
+    people: tuple[PresentedPeople, ...] = ()
+    actions: tuple[str, ...] = ()
+    scenes: tuple[str, ...] = ()
+    weather: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -178,10 +135,11 @@ class ChatCompletionsClient:
             raise ValueError("API 密钥只能包含不带空格的可打印 ASCII 字符")
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("timeout 必须是有限的正数")
-        if not _is_loopback_url(self.base_url) and not allow_remote:
+        loopback, local = _network_scope(self.base_url)
+        if not loopback and not allow_remote:
             raise ValueError("非本机模型地址需要显式传入 --allow-remote")
         handlers = [_NoRedirect()]
-        if _is_local_network_url(self.base_url):
+        if local:
             handlers.append(urllib.request.ProxyHandler({}))
         self._opener = urllib.request.build_opener(*handlers)
 
@@ -195,37 +153,22 @@ class ChatCompletionsClient:
             raise ModelError("照片超过 API 请求的 20 MiB 上限")
         media_type = _image_media_type(image_bytes)
 
-        payload = self._request(
-            {
-                "model": self.model,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": ANNOTATION_PROMPT,
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:{media_type};base64,{base64.b64encode(image_bytes).decode('ascii')}",
-                                },
-                            },
-                        ],
-                    }
-                ],
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": "photo_annotation",
-                        "strict": True,
-                        "schema": annotation_schema(),
-                    },
+        image_url = f"data:{media_type};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+        parts = [
+            {"type": "text", "text": ANNOTATION_PROMPT},
+            {"type": "image_url", "image_url": {"url": image_url}},
+        ]
+        payload = self._request({
+            "model": self.model,
+            "messages": [{"role": "user", "content": parts}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "photo_annotation", "strict": True, "schema": annotation_schema(),
                 },
-                "stream": False,
             },
-        )
+            "stream": False,
+        })
         try:
             choice = payload["choices"][0]
             if choice["finish_reason"] != "stop":
@@ -242,7 +185,8 @@ class ChatCompletionsClient:
         return validate_annotation(raw_annotation)
 
     def _request(self, payload: dict[str, object]) -> dict[str, object]:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        # Keep the large base64 string single-byte even with a Chinese prompt.
+        data = json.dumps(payload).encode("ascii")
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -306,35 +250,19 @@ def _image_media_type(data: bytes) -> str:
     raise ModelError("模型 API 仅支持 JPEG、PNG、WebP 或 GIF；其他格式仍可扫描和搜索")
 
 
-def annotation_schema() -> dict[str, object]:
-    return json.loads(json.dumps(ANNOTATION_SCHEMA, ensure_ascii=False))
-
-
-def validate_annotation(
-    value: object,
-) -> Annotation:
+def validate_annotation(value: object) -> Annotation:
     if not isinstance(value, dict):
         raise ModelError("标注结果必须是 JSON 对象")
-    v2_keys = {"caption", "tags", "visible_text", "facets"}
-    if set(value) != v2_keys:
+    if value.keys() != {"caption", "tags", "visible_text", "facets"}:
         raise ModelError("标注结果字段与约定不一致")
 
-    caption = value["caption"]
-    tags = value["tags"]
-    visible_text = value["visible_text"]
-    facets = value["facets"]
+    caption, visible_text = value["caption"], value["visible_text"]
     if not isinstance(caption, str) or not caption.strip() or len(caption) > 500:
         raise ModelError("caption 必须是 1 到 500 字的字符串")
-    normalized_tags = _string_list(tags, "tags", 40)
+    tags = _string_list(value["tags"], "tags", 40)
     if not isinstance(visible_text, str) or len(visible_text) > 4000:
         raise ModelError("visible_text 必须是最多 4000 字的字符串")
-    normalized_facets = _validate_facets(facets)
-    return Annotation(
-        caption.strip(),
-        normalized_tags,
-        visible_text.strip(),
-        normalized_facets,
-    )
+    return Annotation(caption.strip(), tags, visible_text.strip(), _validate_facets(value["facets"]))
 
 
 def facets_as_dict(facets: PhotoFacets) -> dict[str, object]:
@@ -357,76 +285,54 @@ def facets_as_dict(facets: PhotoFacets) -> dict[str, object]:
 
 def facet_search_terms(facets: PhotoFacets) -> tuple[str, ...]:
     terms = [facets.daylight, *facets.sky, *facets.actions, *facets.scenes, *facets.weather]
+    chinese_counts = "零一两三四五六七八九十"
     for item in facets.objects:
-        terms.extend(
-            (
-                item.name,
-                f"{item.count}只{item.name}",
-                f"{item.count}个{item.name}",
-                f"{item.name}{item.count}",
-                *item.attributes,
-            )
-        )
-        chinese_counts = ("", "一", "两", "三", "四", "五", "六", "七", "八", "九", "十")
-        if item.count < len(chinese_counts):
-            terms.extend(
-                (
-                    f"{chinese_counts[item.count]}只{item.name}",
-                    f"{chinese_counts[item.count]}个{item.name}",
-                )
-            )
+        name, count = item.name, item.count
+        terms.extend((name, f"{count}只{name}", f"{count}个{name}", f"{name}{count}", *item.attributes))
+        if 1 <= count < len(chinese_counts):
+            number = chinese_counts[count]
+            terms.extend((f"{number}只{name}", f"{number}个{name}"))
     for item in facets.people:
         terms.extend((item.presentation, f"{item.presentation}{item.count}"))
         if item.presentation == "男性呈现":
             terms.extend(("男人", "男性"))
-        if item.presentation == "女性呈现":
+        elif item.presentation == "女性呈现":
             terms.extend(("女人", "女性"))
     return tuple(terms)
 
 
+def _counted(value: object, key: str, maximum: int, expected: set[str]) -> Iterator[tuple[str, dict]]:
+    if not isinstance(value, list) or len(value) > maximum:
+        raise ModelError(f"{key} 必须是最多 {maximum} 项的数组")
+    for index, item in enumerate(value):
+        path = f"{key}[{index}]"
+        if not isinstance(item, dict) or item.keys() != expected:
+            raise ModelError(f"{path} 字段不合法")
+        if type(item["count"]) is not int or not 1 <= item["count"] <= 999:
+            raise ModelError(f"{path}.count 必须是正整数")
+        yield path, item
+
+
 def _validate_facets(value: object) -> PhotoFacets:
-    required = {"daylight", "sky", "objects", "people", "actions", "scenes", "weather"}
-    if not isinstance(value, dict) or set(value) != required:
+    if not isinstance(value, dict) or value.keys() != {f.name for f in fields(PhotoFacets)}:
         raise ModelError("facets 字段不完整或包含未知字段")
-    daylight = value["daylight"]
-    if not isinstance(daylight, str) or daylight not in {"天亮", "天黑", "日出日落", "室内", "不确定"}:
+    if value["daylight"] not in DAYLIGHT:
         raise ModelError("daylight 取值不合法")
-    objects_value = value["objects"]
-    if not isinstance(objects_value, list) or len(objects_value) > 30:
-        raise ModelError("objects 必须是最多 30 项的数组")
-    objects: list[CountedObject] = []
-    for index, item in enumerate(objects_value):
-        if not isinstance(item, dict) or set(item) != {"name", "count", "attributes"}:
-            raise ModelError(f"objects[{index}] 字段不合法")
+    objects = []
+    for path, item in _counted(value["objects"], "objects", 30, {"name", "count", "attributes"}):
         name = item["name"]
-        count = item["count"]
         if not isinstance(name, str) or not name.strip() or len(name) > 80:
-            raise ModelError(f"objects[{index}].name 不合法")
-        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 999:
-            raise ModelError(f"objects[{index}].count 必须是正整数")
-        objects.append(
-            CountedObject(name.strip(), count, _string_list(item["attributes"], "attributes", 10))
-        )
-    people_value = value["people"]
-    if not isinstance(people_value, list) or len(people_value) > 10:
-        raise ModelError("people 必须是最多 10 项的数组")
-    people: list[PresentedPeople] = []
-    allowed_people = {"男性呈现", "女性呈现", "儿童", "多人混合", "不确定"}
-    for index, item in enumerate(people_value):
-        if not isinstance(item, dict) or set(item) != {"presentation", "count"}:
-            raise ModelError(f"people[{index}] 字段不合法")
-        presentation = item["presentation"]
-        count = item["count"]
-        if not isinstance(presentation, str) or presentation not in allowed_people:
-            raise ModelError(f"people[{index}].presentation 取值不合法")
-        if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 999:
-            raise ModelError(f"people[{index}].count 必须是正整数")
-        people.append(PresentedPeople(presentation, count))
+            raise ModelError(f"{path}.name 不合法")
+        attributes = _string_list(item["attributes"], "attributes", 10)
+        objects.append(CountedObject(name.strip(), item["count"], attributes))
+    people = []
+    for path, item in _counted(value["people"], "people", 10, {"presentation", "count"}):
+        if item["presentation"] not in PRESENTATIONS:
+            raise ModelError(f"{path}.presentation 取值不合法")
+        people.append(PresentedPeople(**item))
     return PhotoFacets(
-        daylight=daylight,
+        daylight=value["daylight"], objects=tuple(objects), people=tuple(people),
         sky=_string_list(value["sky"], "sky", 10),
-        objects=tuple(objects),
-        people=tuple(people),
         actions=_string_list(value["actions"], "actions", 20),
         scenes=_string_list(value["scenes"], "scenes", 10),
         weather=_string_list(value["weather"], "weather", 10),
@@ -436,40 +342,23 @@ def _validate_facets(value: object) -> PhotoFacets:
 def _string_list(value: object, name: str, maximum: int) -> tuple[str, ...]:
     if not isinstance(value, list) or len(value) > maximum or not all(isinstance(item, str) for item in value):
         raise ModelError(f"{name} 必须是最多 {maximum} 项的字符串数组")
-    normalized: list[str] = []
-    seen: set[str] = set()
+    normalized: dict[str, str] = {}
     for item in value:
         text = item.strip()
         if len(text) > 100:
             raise ModelError(f"{name} 中的标签不能超过 100 字")
-        key = text.casefold()
-        if text and key not in seen:
-            normalized.append(text)
-            seen.add(key)
-    return tuple(normalized)
+        if text:
+            normalized.setdefault(text.casefold(), text)
+    return tuple(normalized.values())
 
 
-def _is_loopback_url(base_url: str) -> bool:
-    parsed = urlparse(base_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        return False
-    if parsed.hostname.lower() == "localhost":
-        return True
-    try:
-        return ip_address(parsed.hostname).is_loopback
-    except ValueError:
-        return False
-
-
-def _is_local_network_url(base_url: str) -> bool:
-    parsed = urlparse(base_url)
-    if not parsed.hostname:
-        return False
-    hostname = parsed.hostname.lower()
-    if hostname == "localhost" or hostname.endswith(".local"):
-        return True
+def _network_scope(base_url: str) -> tuple[bool, bool]:
+    """Return whether a validated endpoint is loopback and whether to bypass proxies."""
+    hostname = urlparse(base_url).hostname
+    if hostname == "localhost":
+        return True, True
     try:
         address = ip_address(hostname)
     except ValueError:
-        return False
-    return address.is_loopback or address.is_private or address.is_link_local
+        return False, hostname.endswith(".local")
+    return address.is_loopback, address.is_loopback or address.is_private or address.is_link_local

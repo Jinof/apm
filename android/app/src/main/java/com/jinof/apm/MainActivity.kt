@@ -20,72 +20,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -97,10 +53,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -134,7 +87,7 @@ class MainActivity : ComponentActivity() {
     private val annotationLifetime = Any()
     private var annotationDisposed = false
     private var annotationClient: ApiVlmClient? = null
-    private var uiState by mutableStateOf(GalleryUiState())
+    private var uiState by mutableStateOf(GalleryUiState(), referentialEqualityPolicy())
     private var heatmap by mutableStateOf<PreparedHeatmap?>(null)
     private lateinit var startup: AppStartup
     private var selectedPhotoRange by mutableStateOf<PhotoHeatmapSelection?>(null)
@@ -158,11 +111,10 @@ class MainActivity : ComponentActivity() {
 
     private val selectedPhotoLauncher = registerForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(),
-        { uris ->
-            if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) pickingPhotos = false
-            onPhotosSelected(uris)
-        },
-    )
+    ) { uris ->
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) pickingPhotos = false
+        onPhotosSelected(uris)
+    }
 
     internal fun onPhotosSelected(uris: List<Uri>) {
         if (uris.isEmpty()) {
@@ -313,20 +265,10 @@ class MainActivity : ComponentActivity() {
             intent.component?.className == alias
 
     private fun onAnnotateAllRequested() {
-        if (validatedInferenceConfig() == null) return
-        val action = PhotoAccessPolicy.nextScanAction(
-            sdkInt = Build.VERSION.SDK_INT,
-            hasFullAccess = hasFullPhotoAccess(),
-            hasPartialAccess = hasPartialPhotoAccess(),
-        )
-        when (action) {
-            PhotoAccessAction.SCAN_NOW -> startAnnotation(AnnotationScope.ALL)
-            PhotoAccessAction.REQUEST_INITIAL_ACCESS,
-            PhotoAccessAction.REQUEST_RESELECTION,
-            -> {
-                permissionLauncher.launch(requiredPhotoPermissions())
-            }
-        }
+        val config = validatedInferenceConfig() ?: return
+        val action = PhotoAccessPolicy.nextScanAction(Build.VERSION.SDK_INT, hasFullPhotoAccess(), hasPartialPhotoAccess())
+        if (action == PhotoAccessAction.SCAN_NOW) startAnnotation(AnnotationScope.ALL, config)
+        else permissionLauncher.launch(requiredPhotoPermissions())
     }
 
     private fun selectPhotosForAnnotation() {
@@ -342,31 +284,20 @@ class MainActivity : ComponentActivity() {
 
     private fun importSelectedPhotos(uris: List<Uri>) {
         if (!beginWork("正在读取所选 ${uris.size} 张照片…")) return
-        val persistFailures = uris.count { uri ->
-            runCatching {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                )
-            }.isFailure
-        }
         executor.execute {
             try {
+                val persistFailures = uris.count { uri ->
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }.isFailure
+                }
                 val result = scanner.scanSelected(uris) { processed, total, name ->
                     updateStatus("读取所选照片 $processed / $total · $name")
                 }
                 if (!selectionSession.replaceSelection(database, result.photoIds)) return@execute
                 val report = result.scan
-                val errorSuffix = if (report.errors.isEmpty()) {
-                    ""
-                } else {
-                    " · 读取失败 ${report.errors.size}"
-                }
-                val persistSuffix = if (persistFailures == 0) {
-                    ""
-                } else {
-                    " · ${persistFailures} 项授权仅在本次运行有效"
-                }
+                val errorSuffix = if (report.errors.isEmpty()) "" else " · 读取失败 ${report.errors.size}"
+                val persistSuffix = if (persistFailures == 0) "" else " · ${persistFailures} 项授权仅在本次运行有效"
                 publishLibraryState(
                     "已授权并选择 ${result.photoIds.size} 张 · 内容校验 ${report.hashed} 张$errorSuffix$persistSuffix",
                     changedIds = result.affectedPhotoIds,
@@ -386,11 +317,9 @@ class MainActivity : ComponentActivity() {
         else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 
-    private fun hasFullPhotoAccess(): Boolean = when {
-        Build.VERSION.SDK_INT >= 33 ->
-            checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-        else ->
-            checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    private fun hasFullPhotoAccess(): Boolean {
+        val full = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
+        return checkSelfPermission(full) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun hasPartialPhotoAccess(): Boolean =
@@ -404,36 +333,36 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun validatedInferenceConfig(): InferenceConfig? {
-        val config = try {
+        return try {
             EndpointPolicy.validate(settingsStore.load())
         } catch (error: Exception) {
             updateStatus("模型配置无效：${error.message}")
             openAgentSettings()
-            return null
+            null
         }
-        return config
     }
 
     private fun publishAnnotationTask(task: AnnotationTaskProgress, annotatedPhotos: List<GalleryPhotoCard>? = null) {
         // Only annotations change during a batch. The catalog worker already published its dates.
         if (annotatedPhotos != null) catalogPhotos = annotatedPhotos
         runOnUiThread {
-            if (!isDestroyed && !isFinishing) {
-                uiState = uiState.copy(annotationTask = task, galleryPhotos = annotatedPhotos ?: uiState.galleryPhotos)
-            }
+            if (isDestroyed || isFinishing) return@runOnUiThread
+            if (annotatedPhotos != null) albumSearch.catalogChanged(available = true)
+            uiState = uiState.copy(annotationTask = task, galleryPhotos = annotatedPhotos ?: uiState.galleryPhotos)
         }
     }
 
-    private fun startAnnotation(scope: AnnotationScope) {
+    private fun startAnnotation(scope: AnnotationScope, checkedConfig: InferenceConfig? = null) {
         if (scope == AnnotationScope.SELECTED && uiState.selectedCount == 0) {
             updateStatus("请先通过“选择照片”授权并选择要标注的照片。")
             return
         }
-        val config = validatedInferenceConfig() ?: return
+        val config = checkedConfig ?: validatedInferenceConfig() ?: return
         val initialStatus = if (scope == AnnotationScope.ALL) "正在扫描全量已授权照片…" else "准备标注所选照片…"
         if (!beginWork(initialStatus)) return
-        var task = AnnotationTaskProgress(scope.label, SystemClock.elapsedRealtime(), concurrency = config.concurrency, mergeCount = config.mergeCount)
-            .log(initialStatus, SystemClock.elapsedRealtime())
+        val now = SystemClock::elapsedRealtime
+        var task = AnnotationTaskProgress(scope.label, now(), concurrency = config.concurrency, mergeCount = config.mergeCount)
+            .log(initialStatus, now())
         publishAnnotationTask(task)
         executor.execute {
             try {
@@ -442,7 +371,7 @@ class MainActivity : ComponentActivity() {
                     publishAnnotationTask(task)
                     scanner.scan { processed, total, _ ->
                         if (processed == total || processed % 10 == 0) {
-                            task = task.log("扫描照片 $processed/$total", SystemClock.elapsedRealtime())
+                            task = task.log("扫描照片 $processed/$total", now())
                             publishAnnotationTask(task)
                         }
                     }
@@ -453,64 +382,56 @@ class MainActivity : ComponentActivity() {
                 }
                 val promptVersion = if (config.mergeCount == 1) AnnotationContract.PROMPT_VERSION else BatchAnnotationContract.PROMPT_VERSION
                 val scopeCount = if (scope == AnnotationScope.SELECTED) database.annotationSelectionCount() else database.accessibleCount()
-                val pending = if (scope == AnnotationScope.SELECTED) {
-                    database.pendingSelectedPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions, config.protocol)
-                } else database.pendingAllPhotos(config.modelName, BatchAnnotationContract.compatiblePromptVersions, config.protocol)
+                val versions = BatchAnnotationContract.compatiblePromptVersions
+                val pending = if (scope == AnnotationScope.SELECTED)
+                    database.pendingSelectedPhotos(config.modelName, versions, config.protocol)
+                else database.pendingAllPhotos(config.modelName, versions, config.protocol)
                 if (scanReport != null || catalogPhotos == null) publishLibraryState()
-                var gallery = checkNotNull(catalogPhotos)
+                val gallery = AnnotationGallery(if (pending.isEmpty()) emptyList() else checkNotNull(catalogPhotos))
                 task = task.copy(total = pending.size, skipped = (scopeCount - pending.size).coerceAtLeast(0), phase = "标注中")
-                    .log("待标注 ${pending.size} 张，跳过 ${scopeCount - pending.size} 张", SystemClock.elapsedRealtime())
-                publishAnnotationTask(task, gallery)
+                    .log("待标注 ${pending.size} 张，跳过 ${scopeCount - pending.size} 张", now())
+                publishAnnotationTask(task)
                 ParallelAnnotationRunner(config.concurrency).run(
                     items = pending.chunked(config.mergeCount),
                     onStart = { group ->
-                        task = task.startBatch(group, SystemClock.elapsedRealtime())
+                        task = task.startBatch(group, now())
                         publishAnnotationTask(task)
                     },
                     work = { group, onStage -> client.annotateGroup(group.map { Uri.parse(it.uri) }, onStage) },
                     onStage = { group, stage ->
-                        val name = task.activePhotos[group.first().photoId]?.name.orEmpty()
-                        task = task.log("$name · ${group.size} 张 · $stage", SystemClock.elapsedRealtime())
+                        val name = task.activePhotos[group.first().photoId].orEmpty()
+                        task = task.log("$name · ${group.size} 张 · $stage", now())
                         publishAnnotationTask(task)
                     },
                     onComplete = { group, result ->
                         synchronized(annotationLifetime) {
                             if (annotationDisposed || Thread.currentThread().isInterrupted) throw InterruptedException()
-                            val batchId = group.first().photoId
-                            try {
+                            val updated = try {
                                 val annotations = result.getOrThrow()
                                 check(annotations.size == group.size)
-                                val byId = group.mapIndexed { index, photo -> photo.photoId to annotations[index] }.toMap()
-                                task = task.log("写入本地标注 · ${group.size} 张", SystemClock.elapsedRealtime())
-                                database.insertAnnotationGroup(byId.toList(), config.modelName, promptVersion, config.protocol)
-                                val annotatedAt = Instant.now().toString()
-                                gallery = gallery.map { card ->
-                                    byId[card.photoId]?.let { annotation -> card.copy(annotation = annotation,
-                                        modelName = config.modelName, promptVersion = promptVersion, annotatedAt = annotatedAt)
-                                    } ?: card
-                                }
-                                runOnUiThread {
-                                    if (!isDestroyed && !isFinishing) albumSearch.catalogChanged(available = true)
-                                }
-                                task = task.log("标注成功 · ${group.size} 张", SystemClock.elapsedRealtime())
-                                    .finishBatch(batchId, true, SystemClock.elapsedRealtime())
+                                val rows = group.mapIndexed { i, photo -> photo.photoId to annotations[i] }
+                                task = task.log("写入本地标注 · ${group.size} 张", now())
+                                val savedAt = database.insertAnnotationGroup(rows, config.modelName, promptVersion, config.protocol)
+                                gallery.applyBatch(rows, config.modelName, promptVersion, savedAt)
                             } catch (error: Exception) {
                                 if (error is InterruptedException || Thread.currentThread().isInterrupted) throw InterruptedException()
-                                task = task.log("标注失败 · ${group.size} 张 · ${annotationFailureMessage(error)}", SystemClock.elapsedRealtime())
-                                    .finishBatch(batchId, false, SystemClock.elapsedRealtime())
+                                task = task.log("标注失败 · ${group.size} 张 · ${annotationFailureMessage(error)}", now())
+                                null
                             }
-                            publishAnnotationTask(task, gallery)
+                            if (updated != null) task = task.log("标注成功 · ${group.size} 张", now())
+                            task = task.finishBatch(group.first().photoId, updated != null, now())
+                            publishAnnotationTask(task, updated)
                         }
                     },
                 )
-                task = task.log(if (pending.isEmpty()) "无需重复标注" else "任务结束", SystemClock.elapsedRealtime())
-                    .finish(SystemClock.elapsedRealtime())
-                publishAnnotationTask(task, gallery)
+                task = task.log(if (pending.isEmpty()) "无需重复标注" else "任务结束", now())
+                    .finish(now())
+                publishAnnotationTask(task)
                 val scanSuffix = scanReport?.let { " · 扫描可见 ${it.visible} 张 · 读取失败 ${it.errors.size}" }.orEmpty()
-                publishLibraryState("${scope.label}范围 $scopeCount 张 · 成功 ${task.succeeded} · 失败 ${task.failed} · 跳过 ${task.skipped}$scanSuffix")
+                publishLibraryState("${scope.label}范围 $scopeCount 张 · 成功 ${task.succeeded} · 失败 ${task.failed} · 跳过 ${task.skipped}$scanSuffix", changedIds = gallery.missing)
             } catch (error: Exception) {
                 val message = annotationFailureMessage(error)
-                task = task.log(message, SystemClock.elapsedRealtime()).finish(SystemClock.elapsedRealtime(), fatal = true)
+                task = task.log(message, now()).finish(now(), fatal = true)
                 publishAnnotationTask(task)
                 failWork("${scope.label}标注失败：$message")
             } finally {
@@ -608,8 +529,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val ANNOTATION_LOG_TAG = "APM.Annotation"
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GalleryScreen(
@@ -629,8 +548,8 @@ internal fun GalleryScreen(
     var headerHeight by rememberSaveable { mutableIntStateOf(0) }
     val gap = 2.dp
     val zone = state.captureZone
-    val photos = remember(state.galleryPhotos, selectedRange, zone) {
-        if (selectedRange == null) state.galleryPhotos else state.galleryPhotos.filter { photo ->
+    val photos = if (selectedRange == null) state.galleryPhotos else remember(state.galleryPhotos, selectedRange, zone) {
+        state.galleryPhotos.filter { photo ->
             selectedRange.contains(photo.dateTakenMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() })
         }
     }
@@ -716,7 +635,7 @@ internal fun GalleryScreen(
         FloatingPhotoDate(gridState, photos, zone, Modifier.align(Alignment.TopStart))
         if (photos.isEmpty() && state.catalogError == null && selectedRange == null) {
             Box(Modifier.align(Alignment.Center).padding(horizontal = 48.dp)) {
-                EmptyState(Icons.Outlined.PhotoLibrary, "相册里还没有照片", "在底部 Agent 中点“选择照片”，所选照片就会显示在这里。")
+                EmptyAlbum()
             }
         }
     }
@@ -747,7 +666,13 @@ internal fun GalleryScreen(
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    item { SectionTitle("搜索结果", "${result.photos.size} 张") }
+                    item {
+                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                            Text("搜索结果", style = MaterialTheme.typography.titleMedium)
+                            Text("${result.photos.size} 张", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     if (result.photos.isEmpty()) item {
                         Text(if (searchState.agentEnabled) "没有找到匹配照片，试试调整描述。" else "没有找到匹配照片，试试其他关键词。")
                     }
@@ -777,14 +702,15 @@ private fun FloatingPhotoDate(
     zone: ZoneId,
     modifier: Modifier,
 ) {
-    val firstPhoto by remember(gridState, photos) {
+    val firstVisible by remember(gridState) {
         derivedStateOf {
             val layout = gridState.layoutInfo
-            val first = layout.visibleItemsInfo.firstOrNull { it.offset.y + it.size.height > layout.viewportStartOffset }
-            // The single full-span header is item zero, even in a filtered range.
-            first?.let { item -> photos.getOrNull(item.index - 1)?.takeIf { it.photoId == item.key } }
+            layout.visibleItemsInfo.firstOrNull { it.offset.y + it.size.height > layout.viewportStartOffset }
+                ?.let { it.index to it.key }
         }
     }
+    // The single full-span header is item zero, even in a filtered range.
+    val firstPhoto = firstVisible?.let { (index, key) -> photos.getOrNull(index - 1)?.takeIf { it.photoId == key } }
     firstPhoto?.let { photo ->
         Text(
             remember(photo.dateTakenMillis, zone) { formatCaptureDate(photo.dateTakenMillis, zone) },
@@ -879,13 +805,7 @@ private fun SearchPanel(
                         },
                         enabled = !state.busy,
                         label = { Text(suggestion) },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
+                        leadingIcon = { Icon(ImageVector.vectorResource(R.drawable.ic_auto_awesome), null, Modifier.size(18.dp)) },
                     )
                 }
             }
@@ -903,7 +823,6 @@ private fun SearchPanel(
         )
     }
 }
-
 
 @Composable
 internal fun PhotoWallThumbnail(
@@ -928,50 +847,20 @@ internal fun PhotoWallThumbnail(
 }
 
 @Composable
-private fun SectionTitle(title: String, supporting: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(
-            supporting,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-}
-
-@Composable
-private fun EmptyState(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    body: String,
-) {
+private fun EmptyAlbum() {
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp, horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.padding(18.dp).size(34.dp),
-            )
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Icon(ImageVector.vectorResource(R.drawable.ic_photo_library), contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.padding(18.dp).size(34.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        Text("相册里还没有照片", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
-        Text(
-            body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("在底部 Agent 中点“选择照片”，所选照片就会显示在这里。",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -998,8 +887,9 @@ internal fun PhotoResultCard(
                 annotating = annotating,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ResultField("标签", photo.annotation.tags.joinToString("、"))
-                ResultField("分类", facetSummary(photo.annotation.facets))
+                val annotation = photo.annotation
+                ResultField("标签", remember(annotation) { annotation.tags.joinToString("、") })
+                ResultField("分类", remember(annotation) { facetSummary(annotation.facets) })
             }
         }
     }
@@ -1035,7 +925,7 @@ private fun Thumbnail(
     ) {
         if (bitmap == null && !compact) {
             Icon(
-                Icons.Outlined.PhotoLibrary,
+                ImageVector.vectorResource(R.drawable.ic_photo_library),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.outline,
             )

@@ -1,6 +1,8 @@
 package com.jinof.apm
 
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
+import androidx.core.database.sqlite.transaction
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -33,7 +35,7 @@ internal class CatalogHeatmap {
         fun createSchema(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE IF NOT EXISTS picker_locations(uri TEXT PRIMARY KEY)")
             db.execSQL("""INSERT OR IGNORE INTO picker_locations
-                SELECT uri FROM media_locations WHERE uri NOT LIKE 'content://media/%/images/media/%'""")
+                SELECT uri FROM media_locations WHERE uri NOT LIKE '$MEDIA_URI'""")
             db.execSQL("CREATE TABLE IF NOT EXISTS heatmap_days(day TEXT PRIMARY KEY, count INTEGER NOT NULL CHECK(count >= 0))")
             db.execSQL("CREATE TABLE IF NOT EXISTS heatmap_state(id INTEGER PRIMARY KEY CHECK(id = 1), zone TEXT NOT NULL, revision INTEGER NOT NULL)")
             db.execSQL("INSERT OR IGNORE INTO heatmap_state VALUES(1, '', 0)")
@@ -57,20 +59,12 @@ internal class CatalogHeatmap {
 
     private fun captures(db: SQLiteDatabase, ids: Set<String>?): Map<String, Long> = buildMap {
         fun read(batch: List<String>?) {
-            val filter = batch?.let { "AND photo_id IN (${it.joinToString(",") { "?" }})" }.orEmpty()
-            val sql = """
-                SELECT location.photo_id, location.date_taken_millis
-                FROM (
-                    SELECT MIN(uri) AS uri FROM media_locations
-                    WHERE accessible = 1 $filter GROUP BY photo_id
-                ) AS chosen JOIN media_locations AS location ON chosen.uri = location.uri
-                WHERE location.date_taken_millis IS NOT NULL
-            """.trimIndent()
+            val sql = "SELECT l.photo_id, l.date_taken_millis ${chosenLocations(batch)} WHERE l.date_taken_millis IS NOT NULL"
             db.rawQuery(sql, batch?.toTypedArray()).use { c ->
                 while (c.moveToNext()) put(c.getString(0), c.getLong(1))
             }
         }
-        if (ids == null) read(null) else ids.chunked(800).forEach(::read)
+        if (ids == null) read(null) else ids.chunked(CATALOG_BATCH_SIZE).forEach(::read)
     }
 
     private fun consume(db: SQLiteDatabase, zone: ZoneId, events: Sequence<CaptureDateEvent>) {
@@ -91,10 +85,7 @@ internal class CatalogHeatmap {
     }
 
     private fun ensureZone(db: SQLiteDatabase, zone: ZoneId) {
-        val stored = db.rawQuery("SELECT zone FROM heatmap_state WHERE id = 1", null).use { c ->
-            c.moveToFirst()
-            c.getString(0)
-        }
+        val stored = DatabaseUtils.stringForQuery(db, "SELECT zone FROM heatmap_state WHERE id = 1", null)
         if (stored == zone.id) return
         db.delete("heatmap_days", null, null)
         consume(db, zone, captures(db, null).values.asSequence().map { CaptureDateEvent(it, 1) })
@@ -103,31 +94,19 @@ internal class CatalogHeatmap {
 
     /** Called on the catalog worker. Page entry only reads this immutable result. */
     fun prepare(db: SQLiteDatabase, zone: ZoneId, today: LocalDate): PreparedHeatmap {
-        db.beginTransactionNonExclusive()
-        val currentRevision: Long
         val days = mutableMapOf<Int, MutableMap<LocalDate, Int>>()
-        try {
-            ensureZone(db, zone)
-            currentRevision = db.rawQuery("SELECT revision FROM heatmap_state WHERE id = 1", null).use { c ->
-                c.moveToFirst()
-                c.getLong(0)
-            }
-            prepared?.let { cached ->
-                if (currentRevision == revision && cached.today == today) {
-                    db.setTransactionSuccessful()
-                    return cached
-                }
-            }
-            db.rawQuery("SELECT day, count FROM heatmap_days", null).use { c ->
+        val currentRevision = db.transaction(exclusive = false) {
+            ensureZone(this, zone)
+            val current = DatabaseUtils.longForQuery(this, "SELECT revision FROM heatmap_state WHERE id = 1", null)
+            if (current == revision && prepared?.today == today) return@transaction null
+            rawQuery("SELECT day, count FROM heatmap_days", null).use { c ->
                 while (c.moveToNext()) {
                     val date = LocalDate.parse(c.getString(0))
                     if (date <= today) days.getOrPut(heatmapEndYear(today, date)) { mutableMapOf() }[date] = c.getInt(1)
                 }
             }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
+            current
+        } ?: return checkNotNull(prepared)
         val years = (days.keys + today.year).associateWith { year ->
             val window = heatmapWindow(today, year)
             val counts = days[year].orEmpty()

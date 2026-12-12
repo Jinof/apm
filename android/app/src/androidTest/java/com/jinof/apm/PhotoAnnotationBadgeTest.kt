@@ -4,14 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.test.platform.app.InstrumentationRegistry
-import android.graphics.Bitmap
-import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -20,9 +16,7 @@ class PhotoAnnotationBadgeTest {
     @get:Rule val rule = createComposeRule()
 
     @Test fun storedAnnotationShowsGreenBottomRightBadgeInWallAndSearchAndKeepsPhotoClickable() {
-        val annotation = PhotoAnnotation("一张已标注照片", emptyList(), "", PhotoFacets(
-            "室内", emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
-        ))
+        val annotation = PhotoAnnotation("一张已标注照片", emptyList(), "", PhotoFacets("室内"))
         val stored = mutableStateOf<PhotoAnnotation?>(null)
         val running = mutableStateOf(false)
         var opened = 0
@@ -80,12 +74,7 @@ class PhotoAnnotationBadgeTest {
         }
         rule.runOnIdle { assertEquals(2, opened) }
         badges().assertCountEquals(2)
-        val output = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
-        if (output != null) {
-            val file = File(output, "annotation-badges.png")
-            file.parentFile?.mkdirs()
-            file.outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
+        rule.onRoot().saveRoadmapScreenshot("annotation-badges.png")
         rule.runOnIdle { running.value = true }
         badges().assertCountEquals(0)
         rule.onAllNodesWithTag("photo_annotation_running", useUnmergedTree = true).assertCountEquals(2)
