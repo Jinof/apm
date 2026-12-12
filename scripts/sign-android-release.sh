@@ -14,12 +14,22 @@ printf '%s' "$APM_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$keystore"
 unset APM_DEBUG_KEYSTORE_BASE64
 
 tools="$ANDROID_HOME/build-tools/34.0.0"
-if [[ ! -x "$tools/apksigner" ]]; then
+if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt" ]]; then
   "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0'
 fi
 
+version=$("$tools/aapt" dump badging "$input" | sed -n "s/^package: .* versionName='\([^']*\)'.*/\1/p")
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "::error::Expected an APK versionName of X.Y.Z"
+  exit 1
+fi
+if [[ -n "${GITHUB_REF_NAME:-}" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+  echo "::error::APK version $version does not match $GITHUB_REF_NAME"
+  exit 1
+fi
+
 mkdir "$output"
-name=APM-0.0.2-debug.apk
+name="APM-$version.apk"
 # Match the project's minSdk 29 debug build, which uses APK Signature Scheme v2.
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias androiddebugkey \
   --ks-pass pass:android --key-pass pass:android \

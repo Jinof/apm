@@ -73,11 +73,11 @@ make check PROMISE_CLI=/path/to/promise-cli
 
 `android-check` 使用全新的 `/private/tmp/apm-build-<UUID>` 目录，执行 JVM 测试、lint、主 APK 和测试 APK 构建，并检查 APK 不包含模型权重或推理运行库。可指定尚不存在的 `APM_BUILD_DIR=/private/tmp/<unique-name>`。仪器测试仅在模拟器上运行，使用本地 mock API。
 
-Android 版本为 **0.12.0（29）**。仓库唯一交付 APK 仍为 `android/APM-0.0.2-debug.apk`，文件名按 [AGENTS.md](../AGENTS.md) 保持不变，通过验证后才更新。真实手机只对已安装的 `com.jinof.apm` 执行 `adb install -r` 保留数据更新，安装前后核对版本与数据库。
+Android 版本号取自 [应用构建配置](../android/app/build.gradle.kts)。仓库内的本地交付包按 [AGENTS.md](../AGENTS.md) 保存在 `android/APM-0.0.2-debug.apk`。GitHub Release 的安装包按版本命名为 `APM-{version}.apk`。真实手机只对已安装的 `com.jinof.apm` 执行 `adb install -r` 保留数据更新，安装前后核对版本与数据库。
 
-已发布版本的下载与变更见 [0.2.0 发布说明](release-0.2.0.md) 和 [GitHub Release](https://github.com/Jinof/apm/releases/tag/v0.2.0)。此前版本见 [0.1.0 发布说明](release-0.1.0.md)、[0.0.8 发布说明](release-0.0.8.md) 和 [0.0.6 发布说明](release-0.0.6.md)。
+下载最新安装包和校验文件请前往 [GitHub Releases](https://github.com/Jinof/apm/releases/latest)。此前版本见 [0.2.0 发布说明](release-0.2.0.md)、[0.1.0 发布说明](release-0.1.0.md)、[0.0.8 发布说明](release-0.0.8.md) 和 [0.0.6 发布说明](release-0.0.6.md)。
 
-本版检查结果见 [0.12.0 验收记录](roadmap-0.12.0-validation.md)。此前版本见 [0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
+本版检查结果见 [0.13.0 验收记录](roadmap-0.13.0-validation.md)。此前版本见 [0.12.0 验收记录](roadmap-0.12.0-validation.md)、[0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
 
 ## 推送标签发布 Android APK
 
@@ -95,16 +95,18 @@ base64 -i ~/.android/debug.keystore | gh secret set APM_DEBUG_KEYSTORE_BASE64 --
 
 ### 发版
 
-先按版本维护 [Android 版本号](../android/app/build.gradle.kts)，为新构建递增 `versionCode`，完成检查并提交。例如发布 0.12.0 时执行以下命令。
+先按版本维护 [Android 版本号](../android/app/build.gradle.kts)，为新构建递增 `versionCode`，完成检查并提交。以版本 `1.2.3` 为例，推送标签时使用以下命令。
 
 ```bash
-git tag -a v0.12.0 -m "APM 0.12.0"
-git push origin refs/tags/v0.12.0
+git tag -a v1.2.3 -m "APM 1.2.3"
+git push origin refs/tags/v1.2.3
 ```
 
 在 [Actions](https://github.com/Jinof/apm/actions) 查看进度。构建任务在全新隔离目录运行 `make test android-check`，检查 Python、Android JVM、lint、主包及测试包的 API-only 约束和主包版本。开发机的完整 `make check` 另含 Promise 检查。
 
-独立的发布任务用原证书给 APK 签名，生成 `SHA256SUMS`，在草稿中上传两份附件。发布前复核远端标签仍指向本次构建的提交，并逐个比对 GitHub 返回的附件摘要。成功后从 [Releases](https://github.com/Jinof/apm/releases) 下载 `APM-0.0.2-debug.apk` 和 `SHA256SUMS`，在同一目录运行 `shasum -a 256 -c SHA256SUMS` 校验。
+发布任务从 APK 读取 `versionName` 并核对标签。例如 `v1.2.3` 对应 `APM-1.2.3.apk`。用原证书签名后，工作流将安装包的 SHA-256 和完整文件名写入 `SHA256SUMS`，再把两份附件上传到草稿。发布前会复核标签对应的提交和两份附件的摘要。
+
+从 [Releases](https://github.com/Jinof/apm/releases) 下载同一版本的 APK 和 `SHA256SUMS`，保留附件原名，在两份文件所在的目录执行 `shasum -a 256 -c SHA256SUMS`。上例校验通过时显示 `APM-1.2.3.apk: OK`。
 
 如需重试，可在原运行页重跑失败任务。工作流仅补齐同一提交创建的草稿中缺少的附件。遇到其他草稿或摘要冲突时停止，保留已有附件。临时构建产物保留一天，过期后可重跑整套工作流。
 

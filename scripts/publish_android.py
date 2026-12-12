@@ -8,7 +8,6 @@ import subprocess
 import sys
 
 
-APK = "APM-0.0.2-debug.apk"
 CHECKSUMS = "SHA256SUMS"
 
 
@@ -45,12 +44,14 @@ def missing_assets(release: dict, expected: dict[str, str]) -> list[str]:
 def publish(directory: Path, repo: str, tag: str, commit: str) -> None:
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
         raise SystemExit("Expected a vX.Y.Z tag")
-    with (directory / APK).open("rb") as file:
+    version = tag[1:]
+    apk = f"APM-{version}.apk"
+    with (directory / apk).open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     sums = (directory / CHECKSUMS).read_bytes()
-    if sums != f"{digest}  {APK}\n".encode():
+    if sums != f"{digest}  {apk}\n".encode():
         raise SystemExit("SHA256SUMS does not match the signed APK")
-    expected = {APK: f"sha256:{digest}", CHECKSUMS: f"sha256:{hashlib.sha256(sums).hexdigest()}"}
+    expected = {apk: f"sha256:{digest}", CHECKSUMS: f"sha256:{hashlib.sha256(sums).hexdigest()}"}
 
     check_tag(repo, tag, commit)
     marker = f"<!-- apm-release:{commit} -->"
@@ -58,10 +59,10 @@ def publish(directory: Path, repo: str, tag: str, commit: str) -> None:
     if release is None:
         notes = (
             f"{marker}\nAndroid `com.jinof.apm` · {tag}\n\n"
-            f"下载 `{APK}` 和 `{CHECKSUMS}`，在同一目录执行 `shasum -a 256 -c {CHECKSUMS}` 校验安装包。"
+            f"下载 `{apk}` 和 `{CHECKSUMS}`，在同一目录执行 `shasum -a 256 -c {CHECKSUMS}` 校验安装包。"
         )
         gh("release", "create", tag, "--repo", repo, "--verify-tag", "--draft",
-           "--target", commit, "--title", f"APM {tag[1:]}", "--notes", notes, "--generate-notes")
+           "--target", commit, "--title", f"APM {version}", "--notes", notes, "--generate-notes")
         release = find_release(repo, tag)
     if not release or marker not in (release["body"] or ""):
         raise SystemExit(f"Cannot identify a workflow-owned release for {tag} at {commit}")

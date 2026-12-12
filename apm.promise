@@ -1,7 +1,7 @@
 meta:
   title "AI Photo Manager System Promise"
   domain photo_management
-  version v62
+  version v63
   status active
   owner product
   summary "APM keeps local photo catalogs, annotations, keyword and optional Agent search, a five-column Android album, rolling heatmaps, full-resolution viewing and bounded external API annotation. Roadmap 0.13.0 targets a 50 percent source reduction while preserving behavior and measuring catalog performance."
@@ -756,7 +756,7 @@ verify AndroidTagReleaseVerification kind cross-cutting:
     covers InferenceConfiguration.api_only,InferenceConfiguration.profile_compatibility
     given "A version tag pointing to an APM commit and the signing identity used by installed copies."
     when "GitHub Actions builds the tag or retries an interrupted publication."
-    then "Python and Android tests, lint and API-only checks pass. The package is com.jinof.apm, its version matches the tag, and the APK verifies with the existing signer. APM-0.0.2-debug.apk and SHA256SUMS are both verified before publication."
+    then "Python and Android tests, lint and API-only checks pass. The package is com.jinof.apm, its version matches the tag, and the APK verifies with the existing signer. A tag vX.Y.Z produces APM-X.Y.Z.apk. The release notes and SHA256SUMS use that exact filename. Both assets are verified before publication."
     guard "A missing signer, changed tag, invalid package or failed check stops publication. Retries preserve existing assets and unrelated drafts."
   evidence "Isolated builds, tag and signature checks, and simulated first publication, conflicts and retries."
   fail "A branch push publishes a release, a published asset is replaced, or the release exposes an incompatible or incomplete download."
