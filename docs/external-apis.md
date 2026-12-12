@@ -34,7 +34,9 @@ Android 以列表管理多套命名配置，例如“家中”和“外出”。
 
 每套配置可额外保存一对 Wi-Fi 名称和内网 URL。例如，Base URL 填外出使用的 HTTPS 地址，Wi-Fi 名称填 `xxx`，内网地址填 `http://192.168.2.10:3000/v1`。两个 URL 都按原有 HTTP(S) 规则验证，支持代理路径。两项都留空时关闭规则，只填一项会提示补全。升级前的配置默认没有该规则。手机上的 `localhost` 指手机本身。
 
-- APM 只在用户点授权时申请前台位置权限，按 [Android 位置权限规则](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime) 同时请求粗略和精确位置。读取 [Wi-Fi 名称](https://developer.android.com/reference/android/net/wifi/WifiInfo#getSSID()) 时只使用连接信息，不扫描周边网络，不获取坐标。用户填写的名称和地址随配置加密保存，系统返回的名称仅在内存中比较。
+- APM 只在用户点授权时申请前台位置权限，按 [Android 位置权限规则](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime) 同时请求粗略和精确位置。读取 [Wi-Fi 名称](https://developer.android.com/reference/android/net/wifi/WifiInfo#getSSID()) 时只使用连接信息，不扫描周边网络，不获取坐标。用户填写的名称和地址随配置加密保存。
+- 选择器按「当前连接」「最近连接」「API 已配置」排序，名称完全相同的只显示一次。[Android 限制普通应用枚举系统保存的网络](https://developer.android.com/reference/android/net/wifi/WifiManager#getConfiguredNetworks())。用户可打开系统 Wi-Fi 设置，自行连接后返回选择。点选仅修改草稿的 Wi-Fi 名称，既不切换系统网络，也不复制其他配置的地址、密钥或许可。
+- 「记住最近连接的 Wi-Fi」默认关闭。开启后仅在 APM 主界面处于前台时记录可读的当前网络名称，最近使用的排在前面，最多保留 20 个。历史使用独立 Keystore 密钥加密保存在禁止备份的 `wifi-history.enc` 中。关闭时清空这份历史。历史和配置中的名称可离线选择，不能用来判断手机当前连在哪个网络。APM 不向 API 发送 Wi-Fi 名称。
 - 当前默认网络是已连接的 Wi-Fi，且名称与配置逐字匹配时使用内网地址。比较时只去掉 Android 在名称外加的一对引号，保留大小写和前后空格。无法确认连接、名称不可读、精确位置权限不足或系统定位关闭时使用 Base URL。规则不改变启用的配置、协议、模型、密钥或传输许可。
 - 获取模型列表、测试连接使用当前草稿，标注和 Agent 搜索使用已启用的配置。每次启动操作时重新判断，分页、同一标注任务的后续分组和上下文超限重试沿用该次地址。切网不会主动发送 API 请求，失败不会自动改投另一地址。模型缓存按实际请求的版本化地址、协议和密钥区分。
 - 同名 Wi-Fi 可能属于不同网络。请为两个地址配置同一个可信服务，优先使用 HTTPS，尤其是传输照片和密钥时。

@@ -25,6 +25,99 @@ class ApiConnectionSettingsTest {
     private val store get() = SettingsStore(context)
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    private fun wifiChoice(name: String) = hasText(name) and hasAnyAncestor(hasTestTag("wifi_list"))
+
+    @Test fun wifiPickerSelectsOnlyTheDraftNameAndLabelsConfiguredNetworks() = withSettings { original ->
+        val saved = original.copy(wifiSsid = "客厅 Wi-Fi", lanEndpoint = "http://10.0.0.9/v1")
+        store.saveProfile("second", "另一个 API", saved.copy(apiKey = "another-key"))
+        val bytes = settingsFile.readBytes()
+        launchSettings().use { activity ->
+            reveal("edit_profile_default").performClick()
+            reveal("choose_wifi").performClick()
+            rule.onNodeWithTag("system_wifi_settings").assertExists()
+            rule.onNodeWithText("关闭").performClick()
+            reveal("wifi_ssid_input").assertTextContains("")
+            reveal("lan_endpoint_input").performTextReplacement("http://10.0.0.1/v1")
+            reveal("choose_wifi").performClick()
+            activity.recreate()
+            rule.onNode(wifiChoice(saved.wifiSsid)).assertTextContains("API 已配置").performClick()
+            rule.onNodeWithTag("wifi_list").assertDoesNotExist()
+            reveal("wifi_ssid_input").assertTextContains(saved.wifiSsid)
+            reveal("lan_endpoint_input").assertTextContains("http://10.0.0.1/v1")
+            assertTrue(bytes.contentEquals(settingsFile.readBytes()))
+            reveal("save_settings").performClick()
+            assertEquals(original.copy(wifiSsid = saved.wifiSsid, lanEndpoint = "http://10.0.0.1/v1"), store.load())
+            reveal("add_api_profile").performClick()
+            reveal("choose_wifi").performClick()
+            rule.onAllNodes(wifiChoice(saved.wifiSsid)).assertCountEquals(1)
+            rule.onNode(wifiChoice(saved.wifiSsid)).performClick()
+            reveal("wifi_ssid_input").assertTextContains(saved.wifiSsid)
+            reveal("api_editor_back").performClick()
+            rule.onNodeWithTag("discard_profile_changes").performClick()
+            assertEquals(2, store.loadProfiles().profiles.size)
+        }
+    }
+
+    @Test fun wifiPickerRemembersARealConnectionAcrossDisconnectOnlyAfterOptIn() {
+        org.junit.Assume.assumeTrue(android.os.Build.HARDWARE in setOf("ranchu", "goldfish") &&
+            InstrumentationRegistry.getArguments().getString("apmWifiSwitch") == "true")
+        fun wifi(enabled: Boolean) {
+            val command = if (enabled) "svc wifi enable" else "svc wifi disable"
+            val result = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+        }
+        val name = "AndroidWifi"
+        val history = File(context.noBackupFilesDir, "wifi-history.enc")
+        check(!history.exists())
+        withSettings { saved ->
+            store.saveProfile("office", "办公室", saved.copy(wifiSsid = "Office", lanEndpoint = "http://10.0.0.2/v1"))
+            val bytes = settingsFile.readBytes()
+            launchSettings().use {
+                reveal("edit_profile_default").performClick()
+                reveal("choose_wifi").performClick()
+                rule.onNode(wifiChoice(name)).assertTextContains("当前连接")
+                assertFalse(history.exists())
+                rule.onNodeWithTag("remember_wifi").assertIsOff().performClick()
+                rule.waitUntil(5_000) { store.loadWifiHistory() == listOf(name) }
+                rule.onNode(isDialog()).saveRoadmapScreenshot("wifi-picker-connected.png")
+                rule.onNode(wifiChoice(name)).performClick()
+                reveal("wifi_ssid_input").assertTextContains(name)
+                assertEquals(saved, store.load())
+            }
+            try {
+                wifi(false)
+                rule.waitUntil(10_000) { context.readWifi().ssid == null }
+                launchSettings().use {
+                    reveal("edit_profile_default").performClick()
+                    reveal("choose_wifi").performClick()
+                    rule.waitUntil(5_000) { rule.onAllNodes(wifiChoice(name)).fetchSemanticsNodes().isNotEmpty() }
+                    rule.onNode(isDialog()).saveRoadmapScreenshot("wifi-picker-history.png")
+                    rule.onNode(wifiChoice(name)).assertTextContains("最近连接").performClick()
+                    reveal("wifi_ssid_input").assertTextContains(name)
+                    reveal("lan_endpoint_input").performTextReplacement("http://10.0.0.1/v1")
+                    reveal("wifi_route_status").assertTextContains("当前使用 Base URL", substring = true)
+                    reveal("choose_wifi").performClick()
+                    rule.onNodeWithTag("remember_wifi").assertIsOn().performClick()
+                    rule.waitUntil(5_000) { !history.exists() }
+                    rule.onNode(wifiChoice(name)).assertDoesNotExist()
+                    rule.onNode(wifiChoice("Office")).assertExists()
+                    // Enable while offline, then reconnect with the picker closed.
+                    rule.onNodeWithTag("remember_wifi").assertIsOff().performClick()
+                    rule.waitUntil(5_000) { store.loadWifiHistory() == emptyList<String>() }
+                    rule.onNodeWithText("关闭").performClick()
+                    reveal("wifi_ssid_input").assertTextContains(name)
+                    wifi(true)
+                    rule.waitUntil(20_000) { store.loadWifiHistory() == listOf(name) }
+                    reveal("wifi_route_status").assertTextContains("当前使用内网地址", substring = true)
+                    assertTrue(bytes.contentEquals(settingsFile.readBytes()))
+                }
+            } finally {
+                wifi(true)
+                if (history.exists()) store.saveWifiHistory(null)
+            }
+        }
+    }
+
     @Test fun wifiPairSurvivesRotationAndCanBeRemovedWithoutChangingTheBase() = withSettings { saved ->
         val configured = saved.copy(wifiSsid = "家庭 Wi-Fi", lanEndpoint = "http://192.168.1.5:3000/v1")
         launchSettings().use { activity ->
@@ -113,7 +206,7 @@ class ApiConnectionSettingsTest {
                 reveal("test_model_api").performClick()
                 rule.waitUntil(5_000) { server.requests.size == 1 }
                 rule.onNodeWithTag("test_model_api").assertIsNotEnabled()
-                for (tag in listOf("wifi_ssid_input", "lan_endpoint_input", "model_input", "decrease_api_concurrency", "increase_api_concurrency",
+                for (tag in listOf("choose_wifi", "wifi_ssid_input", "lan_endpoint_input", "model_input", "decrease_api_concurrency", "increase_api_concurrency",
                     "increase_merge_count", "decrease_merge_count")) reveal(tag).assertIsNotEnabled()
                 rule.onNodeWithTag("add_api_profile").assertDoesNotExist()
                 reveal("api_editor_back").assertIsNotEnabled()

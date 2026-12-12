@@ -61,7 +61,7 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
     var discardChanges by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ApiProfile?>(null) }
     val hasRule = if (editor.editing) editor.draft.config.hasWifiRule else editor.profiles.profiles.any { it.config.hasWifiRule }
-    val wifi = rememberWifiConnection(isActive && hasRule)
+    val wifi = rememberWifiConnection(isActive && (hasRule || editor.wifiPickerOpen))
     fun returnToList() {
         if (editor.busy) return
         if (editor.dirty) discardChanges = true else { editor.closeEditor(); status = "" }
@@ -281,7 +281,7 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, wifi: Wifi
         OutlinedTextField(config.endpoint, { editor.edit(config.copy(endpoint = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
             modifier = Modifier.fillMaxWidth().testTag("endpoint_input"), label = { Text("Base URL") },
             placeholder = { Text("https://api.example.com/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        WifiRuleFields(config, wifi, enabled, editor::edit)
+        WifiRuleFields(editor, wifi, enabled)
         OutlinedTextField(config.apiKey, { editor.edit(config.copy(apiKey = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
             modifier = Modifier.fillMaxWidth().testTag("api_key_input"), label = { Text("API Key") },
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
@@ -338,12 +338,22 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, wifi: Wifi
 }
 
 @Composable
-private fun WifiRuleFields(config: InferenceConfig, wifi: WifiConnection, enabled: Boolean, edit: (InferenceConfig) -> Unit) {
-    OutlinedTextField(config.wifiSsid, { edit(config.copy(wifiSsid = it)) },
+private fun WifiRuleFields(editor: ApiSettingsEditor, wifi: WifiConnection, enabled: Boolean) {
+    val config = editor.draft.config
+    val focus = LocalFocusManager.current
+    fun setName(name: String) = editor.edit(config.copy(wifiSsid = name))
+    OutlinedTextField(config.wifiSsid, ::setName,
         enabled = enabled, singleLine = true, shape = RectangleShape,
         modifier = Modifier.fillMaxWidth().testTag("wifi_ssid_input"), label = { Text("Wi-Fi 名称（选填）") },
+        trailingIcon = {
+            TextButton(enabled = enabled, shape = RectangleShape, modifier = Modifier.testTag("choose_wifi"),
+                onClick = { focus.clearFocus(); editor.wifiPickerOpen = true }) { Text("选择") }
+        },
         keyboardOptions = KeyboardOptions(autoCorrect = false))
-    OutlinedTextField(config.lanEndpoint, { edit(config.copy(lanEndpoint = it)) },
+    if (editor.wifiPickerOpen && enabled) {
+        WifiPicker(wifi, editor.profiles, config.wifiSsid, ::setName) { editor.wifiPickerOpen = false }
+    }
+    OutlinedTextField(config.lanEndpoint, { editor.edit(config.copy(lanEndpoint = it)) },
         enabled = enabled, singleLine = true, shape = RectangleShape,
         modifier = Modifier.fillMaxWidth().testTag("lan_endpoint_input"), label = { Text("内网地址（选填）") },
         placeholder = { Text("http://192.168.2.10:3000/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
@@ -360,13 +370,76 @@ private fun WifiRuleFields(config: InferenceConfig, wifi: WifiConnection, enable
         else -> "Wi-Fi 名称不匹配，当前使用 Base URL"
     }
     Text(hint, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("wifi_route_status"))
-    if (wifi.needsPermission) {
-        val context = LocalContext.current
-        var denied by remember { mutableStateOf(false) }
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            denied = it[Manifest.permission.ACCESS_FINE_LOCATION] != true
-        }
-        Text("Android 需要精确位置权限才能读取 Wi-Fi 名称。APM 只在本机匹配名称，不获取坐标。",
+    if (wifi.needsPermission && !editor.wifiPickerOpen) WifiPermission(enabled)
+}
+
+@Composable
+private fun WifiPicker(
+    wifi: WifiConnection, profiles: ApiProfiles, selected: String, onSelect: (String) -> Unit, onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val history = remember(context) { ViewModelProvider(context.settingsActivity())[WifiHistory::class.java] }
+    val choices = wifiChoices(wifi.ssid, history.names.orEmpty(), profiles)
+    var settingsError by remember { mutableStateOf(false) }
+    AlertDialog(
+        shape = RectangleShape, onDismissRequest = onClose, title = { Text("选择 Wi-Fi") },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp).testTag("wifi_list"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item {
+                    when {
+                        wifi.needsPermission -> WifiPermission(true)
+                        wifi.locationOff -> Text("系统定位已关闭，无法读取当前 Wi-Fi。")
+                        wifi.ssid == null -> Text("未识别到当前连接的 Wi-Fi。")
+                    }
+                }
+                if (choices.isEmpty()) item { Text("暂无可选名称，也可以返回手动输入。") }
+                items(choices.entries.toList()) { (name, source) ->
+                    TextButton(onClick = { onSelect(name) }, shape = RectangleShape, modifier = Modifier.fillMaxWidth()) {
+                        Text(name, modifier = Modifier.weight(1f))
+                        Text(if (name == selected) "${source.label} · 已选" else source.label,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                item {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().testTag("remember_wifi")
+                        .toggleable(value = history.enabled, enabled = !history.changing, role = Role.Switch,
+                            onValueChange = { history.setEnabled(it, wifi.ssid) }).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("记住最近连接的 Wi-Fi", modifier = Modifier.weight(1f))
+                        Switch(checked = history.enabled, onCheckedChange = null, enabled = !history.changing)
+                    }
+                    Text("仅在 APM 主界面打开时记录，最多在本机加密保存 20 个名称。关闭即清空记录。",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (history.error.isNotEmpty()) Text(history.error, color = MaterialTheme.colorScheme.error)
+                }
+                item {
+                    Text("Android 不提供完整的已保存列表。可前往系统设置连接其他 Wi-Fi，再回来选择。",
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                    if (settingsError) Text("无法打开系统设置，请手动打开 Wi-Fi 设置。")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(shape = RectangleShape, modifier = Modifier.testTag("system_wifi_settings"), onClick = {
+                try { context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                catch (_: android.content.ActivityNotFoundException) { settingsError = true }
+            }) { Text("系统 Wi-Fi 设置") }
+        },
+        confirmButton = { TextButton(shape = RectangleShape, onClick = onClose) { Text("关闭") } },
+    )
+}
+
+@Composable
+private fun WifiPermission(enabled: Boolean) {
+    val context = LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        denied = it[Manifest.permission.ACCESS_FINE_LOCATION] != true
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("需要精确位置权限才能读取当前 Wi-Fi 名称。APM 不获取坐标。",
             style = MaterialTheme.typography.bodySmall)
         OutlinedButton(enabled = enabled, shape = RectangleShape, modifier = Modifier.testTag("wifi_permission"),
             onClick = {

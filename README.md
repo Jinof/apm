@@ -156,5 +156,6 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 
 - [x] 每套 API 配置可指定 Wi-Fi 名称（SSID，例如 `xxx`）和对应的内网地址。当前连接的 Wi-Fi 名称与配置完全匹配时，APM 自动切换到该内网地址。
 - [x] 离开指定 Wi-Fi 或无法读取 Wi-Fi 名称时，自动恢复使用原有的 Base URL。地址切换不影响已开始的任务。
+- [x] 在 Wi-Fi 名称右侧点「选择」，可选当前连接、APM 记住的最近连接和其他 API 配置中的名称。仍可手动输入。
 
 配置步骤见 [Android API 设置](docs/README.md#android)，切网测试见 [0.14.0 验收记录](docs/roadmap-0.14.0-validation.md)。

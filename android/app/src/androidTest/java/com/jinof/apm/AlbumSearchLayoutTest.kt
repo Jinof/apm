@@ -60,9 +60,9 @@ class AlbumSearchLayoutTest {
         assertTrue(browse.right <= submit.left && browse.top < submit.center.y && browse.bottom > submit.center.y)
         button.performClick()
         val ranked = rule.onNodeWithTag("ranked_tags")
-        val park = rule.onNode(hasText("公园") and hasText("66 张") and hasAnyAncestor(hasTestTag("ranked_tags")))
+        val park = hasText("公园") and hasText("66 张") and hasAnyAncestor(hasTestTag("ranked_tags"))
         val long = rule.onNode(hasText(longTag) and hasText("2 张") and hasAnyAncestor(hasTestTag("ranked_tags")))
-        val firstBounds = park.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val firstBounds = rule.onNode(park).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val secondBounds = long.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(firstBounds.top < secondBounds.top || firstBounds.top == secondBounds.top && firstBounds.left < secondBounds.left)
         val label = rule.onNode(hasText(longTag) and hasAnyAncestor(hasTestTag("ranked_tags")), useUnmergedTree = true)
@@ -76,7 +76,7 @@ class AlbumSearchLayoutTest {
         rule.onNodeWithTag("search_result_p1").assertIsDisplayed()
 
         button.performClick()
-        park.performClick()
+        rule.onNode(park).assertIsDisplayed().performClick()
         rule.onNodeWithTag("all_tags_dialog").assertDoesNotExist()
         rule.runOnIdle { assertEquals("公园", selected) }
     }

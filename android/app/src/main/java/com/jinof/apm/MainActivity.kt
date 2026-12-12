@@ -136,8 +136,13 @@ class MainActivity : ComponentActivity() {
         settingsStore = SettingsStore(applicationContext)
         scanner = MediaStoreScanner(applicationContext, database)
         albumSearch = ViewModelProvider(this)[AlbumSearchViewModel::class.java]
+        val wifiHistory = ViewModelProvider(this)[WifiHistory::class.java]
         handleAlbumSearchIntent(intent)
         startup = AppStartup(this) {
+            if (wifiHistory.enabled) {
+                val ssid = rememberWifiConnection(true).ssid
+                LaunchedEffect(ssid) { ssid?.let(wifiHistory::connected) }
+            }
             ApmTheme {
                 AppDockPager(
                     requestedDestination = requestedDockDestination,

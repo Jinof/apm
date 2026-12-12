@@ -13,6 +13,23 @@ import java.io.File
 import java.util.UUID
 
 class SettingsStoreTest {
+    @Test fun historyIsEncryptedSeparatelyAndClearingLeavesProfilesByteIdentical() = withIsolatedStore { context, store ->
+        val api = File(context.noBackupFilesDir, "external-api.enc")
+        val history = File(context.noBackupFilesDir, "wifi-history.enc")
+        assertEquals(null, store.loadWifiHistory())
+        assertFalse(history.exists())
+        store.save(InferenceConfig("https://example.org", "vision", true, "secret"))
+        val original = api.readBytes()
+        val names = listOf("客厅 Wi-Fi", " Case sensitive ")
+        store.saveWifiHistory(names)
+        assertEquals(names, SettingsStore(context).loadWifiHistory())
+        assertTrue(names.none { history.readText().contains(it) })
+        store.saveWifiHistory(null)
+        assertEquals(null, SettingsStore(context).loadWifiHistory())
+        assertFalse(history.exists())
+        assertTrue(original.contentEquals(api.readBytes()))
+    }
+
     @Test fun encryptedWifiRulesKeepBothCatalogsScopedToTheirAddresses() = withIsolatedStore { context, store ->
         val rule = InferenceConfig("https://base.example/v1", "vision", true, "key",
             wifiSsid = " My Wi-Fi ", lanEndpoint = "http://10.0.0.7:3000/v1")

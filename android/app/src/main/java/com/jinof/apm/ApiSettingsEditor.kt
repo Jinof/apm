@@ -25,6 +25,7 @@ class ApiSettingsEditor : ViewModel() {
     var catalogStatus by mutableStateOf("")
         private set
     var modelPickerKey by mutableStateOf<String?>(null)
+    var wifiPickerOpen by mutableStateOf(false)
     val busy get() = apiTesting || fetchingModels
     private var initialized = false
     val dirty get() = profiles.profiles.find { it.id == draft.id } != draft
@@ -43,6 +44,7 @@ class ApiSettingsEditor : ViewModel() {
         apiTestStatus = ""
         catalogStatus = ""
         modelPickerKey = null
+        wifiPickerOpen = false
     }
     fun open(profile: ApiProfile) { select(profile); editing = true }
     fun add() { open(ApiProfile(UUID.randomUUID().toString(), "新配置", InferenceConfig())) }

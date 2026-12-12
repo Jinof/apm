@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EndpointPolicyTest {
+    @Test fun pickerDeduplicatesExactNamesWithCurrentThenHistoryThenProfiles() {
+        val profiles = ApiProfiles(listOf("Home", "Work", " Home ", "Work", "").mapIndexed { index, name ->
+            ApiProfile(index.toString(), "test", InferenceConfig(wifiSsid = name))
+        }, "0")
+        val choices = wifiChoices("Home", listOf("Cafe", "Home", "home", "Cafe", ""), profiles)
+        assertEquals(listOf("Home", "Cafe", "home", "Work", " Home "), choices.keys.toList())
+        assertEquals(WifiSource.CURRENT, choices["Home"])
+        assertEquals(WifiSource.RECENT, choices["Cafe"])
+        assertEquals(WifiSource.PROFILE, choices["Work"])
+        assertEquals(WifiSource.PROFILE, wifiChoices(null, emptyList(), profiles)["Home"])
+        assertTrue(wifiChoices(null, emptyList(), ApiProfiles.single()).isEmpty())
+    }
+
+    @Test fun recentlyConnectedNetworksAreUniqueNewestFirstAndBounded() {
+        var recent = emptyList<String>()
+        repeat(25) { recent = recentWifiNames("Wi-Fi $it", recent) }
+        assertEquals((24 downTo 5).map { "Wi-Fi $it" }, recent)
+        assertEquals(listOf("Wi-Fi 8") + recent.filterNot { it == "Wi-Fi 8" }, recentWifiNames("Wi-Fi 8", recent))
+    }
+
     @Test fun wifiRuleRequiresAnExactReadableNameAndKeepsTheTaskSnapshot() {
         val saved = EndpointPolicy.validate(InferenceConfig(" https://away.example/proxy/ ", "vision", true,
             "key", concurrency = 3, mergeCount = 2, protocol = ApiProtocol.MESSAGES,

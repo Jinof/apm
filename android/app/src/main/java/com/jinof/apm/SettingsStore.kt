@@ -46,6 +46,23 @@ class SettingsStore(context: Context) {
     private val app = context.applicationContext
     private val preferences = context.getSharedPreferences("inference", Context.MODE_PRIVATE)
     private val file = File(context.noBackupFilesDir, "external-api.enc")
+    private val wifiFile = File(context.noBackupFilesDir, "wifi-history.enc")
+
+    // null means disabled. Wi-Fi history must never rewrite an API key or a profile draft.
+    internal fun loadWifiHistory(): List<String>? = synchronized(LOCK) {
+        if (!wifiFile.isFile) return@synchronized null
+        val names = decrypt(wifiFile, WIFI_KEY_ALIAS).getJSONArray("names")
+        (0 until names.length()).map { names.getString(it) }
+    }
+
+    internal fun saveWifiHistory(names: List<String>?) = synchronized(LOCK) {
+        if (names == null) {
+            AtomicFile(wifiFile).delete()
+            check(!wifiFile.exists())
+        } else {
+            encrypt(wifiFile, WIFI_KEY_ALIAS, JSONObject().put("names", JSONArray(names)))
+        }
+    }
 
     fun load(): InferenceConfig = loadProfiles().active.config
 
@@ -59,10 +76,7 @@ class SettingsStore(context: Context) {
 
     private fun readProfiles(forUpdate: Boolean): ApiProfiles = synchronized(LOCK) {
         if (file.isFile) return@synchronized runCatching {
-            val wrapper = JSONObject(file.readText())
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(wrapper.getString("iv"), Base64.NO_WRAP)))
-            val value = JSONObject(String(cipher.doFinal(Base64.decode(wrapper.getString("data"), Base64.NO_WRAP)), Charsets.UTF_8))
+            val value = decrypt(file, KEY_ALIAS)
             if (!value.has("profiles")) {
                 // Read old encrypted settings without rewriting them on application startup.
                 ApiProfiles.single(configFromJson(value))
@@ -159,24 +173,35 @@ class SettingsStore(context: Context) {
             .put("wifiSsid", p.config.wifiSsid).put("lanEndpoint", p.config.lanEndpoint)
             .put("protocol", p.config.protocol.id).put("consent", p.config.allowRemote).put("key", p.config.apiKey).put("concurrency", p.config.concurrency).put("mergeCount", p.config.mergeCount) }
         val value = JSONObject().put("version", 2).put("activeProfileId", state.activeProfileId)
-            .put("profiles", JSONArray(entries)).put("modelCatalogs", JSONObject(state.modelCatalogs.mapValues { JSONArray(it.value) })).toString()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        val wrapper = JSONObject().put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            .put("data", Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
-        val atomic = AtomicFile(file)
-        val stream = atomic.startWrite()
-        try { stream.write(wrapper.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
-        catch (error: Exception) { atomic.failWrite(stream); throw error }
+            .put("profiles", JSONArray(entries)).put("modelCatalogs", JSONObject(state.modelCatalogs.mapValues { JSONArray(it.value) }))
+        encrypt(file, KEY_ALIAS, value)
         // Do not remove the legacy copy until the encrypted file is durable.
         if (clearLegacy && preferences.all.isNotEmpty()) preferences.edit().clear().commit()
         return state
     }
 
-    private fun key(): SecretKey {
+    private fun decrypt(source: File, alias: String): JSONObject {
+        val wrapper = JSONObject(source.readText())
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(alias), GCMParameterSpec(128, Base64.decode(wrapper.getString("iv"), Base64.NO_WRAP)))
+        return JSONObject(String(cipher.doFinal(Base64.decode(wrapper.getString("data"), Base64.NO_WRAP)), Charsets.UTF_8))
+    }
+
+    private fun encrypt(target: File, alias: String, value: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(alias)) }
+        val wrapper = JSONObject().put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .put("data", Base64.encodeToString(cipher.doFinal(value.toString().toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
+        val atomic = AtomicFile(target)
+        val stream = atomic.startWrite()
+        try { stream.write(wrapper.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
+        catch (error: Exception) { atomic.failWrite(stream); throw error }
+    }
+
+    private fun key(alias: String): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
@@ -184,6 +209,7 @@ class SettingsStore(context: Context) {
     companion object {
         private val LOCK = Any()
         private const val KEY_ALIAS = "apm-external-api-v1"
+        private const val WIFI_KEY_ALIAS = "apm-wifi-history-v1"
         internal fun migratedEndpoint(endpoint: String): String = runCatching {
             val uri = URI(endpoint.trim())
             require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null)
