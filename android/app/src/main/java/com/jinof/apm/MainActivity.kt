@@ -334,7 +334,7 @@ class MainActivity : ComponentActivity() {
 
     private fun validatedInferenceConfig(): InferenceConfig? {
         return try {
-            EndpointPolicy.validate(settingsStore.load())
+            EndpointPolicy.validate(settingsStore.forRequest())
         } catch (error: Exception) {
             updateStatus("模型配置无效：${error.message}")
             openAgentSettings()

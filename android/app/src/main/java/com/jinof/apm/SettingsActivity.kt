@@ -1,10 +1,16 @@
 package com.jinof.apm
 
+import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,6 +60,8 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var discardChanges by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<ApiProfile?>(null) }
+    val hasRule = if (editor.editing) editor.draft.config.hasWifiRule else editor.profiles.profiles.any { it.config.hasWifiRule }
+    val wifi = rememberWifiConnection(isActive && hasRule)
     fun returnToList() {
         if (editor.busy) return
         if (editor.dirty) discardChanges = true else { editor.closeEditor(); status = "" }
@@ -81,12 +89,13 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
         },
     ) { padding ->
         if (editor.editing) {
-            ApiProfileForm(editor, status, Modifier.padding(padding), onFetch = { editor.fetchModels(store) }, onSave = {
+            ApiProfileForm(editor, status, Modifier.padding(padding), wifi, store, onSave = {
                 status = try {
                     editor.save(store)
                     if (editor.draft.id != editor.profiles.activeProfileId) "配置已保存，点击「启用」后生效"
                     else "API 设置已保存"
-                } catch (_: Exception) { "保存失败，请检查配置名称、API 地址、模型和密钥" }
+                } catch (e: IllegalArgumentException) { "保存失败，${e.message}" }
+                catch (_: Exception) { "保存失败，请检查配置名称、API 地址、模型和密钥" }
             }, onDelete = { deleting = editor.draft })
         } else {
             Column(Modifier.fillMaxSize().padding(padding)) {
@@ -103,7 +112,7 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
                 LazyColumn(Modifier.fillMaxSize().testTag("api_settings_list"),
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
                     items(editor.profiles.profiles, key = { it.id }) { profile ->
-                        ApiProfileRow(profile, profile.id == editor.profiles.activeProfileId, !editor.busy,
+                        ApiProfileRow(profile, profile.id == editor.profiles.activeProfileId, !editor.busy, wifi,
                             onEdit = { status = ""; editor.open(profile) },
                             onActivate = {
                                 status = try {
@@ -146,14 +155,20 @@ internal fun ModelSettingsScreen(isActive: Boolean, onBackToAgent: () -> Unit) {
 }
 
 @Composable
-private fun ApiProfileRow(profile: ApiProfile, active: Boolean, enabled: Boolean, onEdit: () -> Unit, onActivate: () -> Unit) {
+private fun ApiProfileRow(profile: ApiProfile, active: Boolean, enabled: Boolean, wifi: WifiConnection, onEdit: () -> Unit, onActivate: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("api_profile_row_${profile.id}"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(profile.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("api_profile_name_${profile.id}"))
-            Text(profile.config.endpoint.ifBlank { "尚未填写地址" }, style = MaterialTheme.typography.bodySmall,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val address = profile.config.forWifi(wifi.ssid).endpoint.ifBlank { "尚未填写地址" }
+            val prefix = when {
+                !profile.config.hasWifiRule -> ""
+                profile.config.usesLan(wifi.ssid) -> "内网 · "
+                else -> "Base URL · "
+            }
+            Text(prefix + address, style = MaterialTheme.typography.bodySmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("api_address_${profile.id}"))
             Text("模型：${profile.config.modelName.ifBlank { "未填写" }}", style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("并发度：${profile.config.concurrency}", style = MaterialTheme.typography.bodySmall,
@@ -184,14 +199,15 @@ private fun ApiProfileRow(profile: ApiProfile, active: Boolean, enabled: Boolean
 }
 
 @Composable
-private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: Modifier, onFetch: () -> Unit, onSave: () -> Unit, onDelete: () -> Unit) {
+private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: Modifier, wifi: WifiConnection,
+    store: SettingsStore, onSave: () -> Unit, onDelete: () -> Unit) {
     val draft = editor.draft
     val config = draft.config
     val enabled = !editor.busy
     Column(modifier.fillMaxSize().imePadding().testTag("api_profile_editor").verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("正在编辑：${draft.name}${if (editor.dirty) "（未保存）" else ""}", modifier = Modifier.testTag("editing_api_profile"))
-        ProviderCard(editor, enabled, onFetch)
+        ProviderCard(editor, enabled, wifi, store)
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("remote_consent")
                 .toggleable(value = config.allowRemote, enabled = enabled, role = Role.Checkbox,
@@ -221,7 +237,7 @@ private fun ApiProfileForm(editor: ApiSettingsEditor, status: String, modifier: 
             Text("2026-09-23 在 xspark 实测完整照片标注约 10.52 秒，支持图片、OCR 与结构化输出。请确认 API 已提供该模型；其他服务使用其实际模型 ID。填入后仍需保存。",
                 style = MaterialTheme.typography.bodySmall)
         }
-        Text("家中使用 xspark 内网地址，例如 http://192.168.2.10:3000/v1；外出填写自己的 Tailscale Funnel HTTPS 地址。手机上的 localhost 指手机本身。保存和启用不会发起请求。",
+        Text("手机上的 localhost 指手机本身。保存和启用不会发起请求。",
             style = MaterialTheme.typography.bodySmall)
         if (editor.profiles.profiles.any { it.id == draft.id }) {
             TextButton(shape = RectangleShape, enabled = enabled && draft.id != editor.profiles.activeProfileId,
@@ -250,19 +266,22 @@ private fun CountSetting(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: () -> Unit) {
+private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, wifi: WifiConnection, store: SettingsStore) {
     val focus = LocalFocusManager.current
     val draft = editor.draft
     val config = draft.config
-    val ids = remember(editor.profiles.modelCatalogs, config.endpoint, config.protocol, config.apiKey) {
-        editor.profiles.modelsFor(config)
+    val address = config.forWifi(wifi.ssid)
+    val catalogKey = remember(address.endpoint, config.protocol, config.apiKey) {
+        ApiProfiles.catalogKey(address)
     }
+    val ids = editor.profiles.modelCatalogs[catalogKey].orEmpty()
     Column(Modifier.fillMaxWidth().testTag("provider_card"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(draft.name, editor::rename, enabled = enabled, singleLine = true, shape = RectangleShape,
             modifier = Modifier.fillMaxWidth().testTag("profile_name_input"), label = { Text("名称") })
         OutlinedTextField(config.endpoint, { editor.edit(config.copy(endpoint = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
             modifier = Modifier.fillMaxWidth().testTag("endpoint_input"), label = { Text("Base URL") },
             placeholder = { Text("https://api.example.com/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        WifiRuleFields(config, wifi, enabled, editor::edit)
         OutlinedTextField(config.apiKey, { editor.edit(config.copy(apiKey = it)) }, enabled = enabled, singleLine = true, shape = RectangleShape,
             modifier = Modifier.fillMaxWidth().testTag("api_key_input"), label = { Text("API Key") },
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
@@ -279,7 +298,7 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: (
         if (config.protocol == ApiProtocol.CHAT) {
             Text("当前使用旧版 Chat Completions。选择上方协议可切换。", style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); onFetch() },
+        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); editor.fetchModels(store) },
             modifier = Modifier.fillMaxWidth().testTag("fetch_models")) {
             Text(if (editor.fetchingModels) "正在获取模型…" else "获取模型列表")
         }
@@ -288,21 +307,21 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: (
             modifier = Modifier.fillMaxWidth().testTag("model_input"), singleLine = true, shape = RectangleShape,
             label = { Text("模型") }, placeholder = { Text("选择或输入模型 ID") },
             trailingIcon = if (ids.isEmpty()) null else { {
-                IconButton(enabled = enabled, onClick = { focus.clearFocus(); editor.modelPickerOpen = true },
+                IconButton(enabled = enabled, onClick = { focus.clearFocus(); editor.modelPickerKey = catalogKey },
                     modifier = Modifier.testTag("choose_model")) {
                     Icon(Icons.Filled.ArrowDropDown, contentDescription = "选择已获取的模型")
                 }
             } })
-        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); editor.testConnection() },
+        OutlinedButton(shape = RectangleShape, enabled = enabled, onClick = { focus.clearFocus(); editor.testConnection(store) },
             modifier = Modifier.fillMaxWidth().testTag("test_model_api")) {
             Text(if (editor.apiTesting) "连接中…" else "测试连接")
         }
         Text("使用所选模型发送一张生成的测试图片。", style = MaterialTheme.typography.bodySmall)
         Text(editor.apiTestStatus, modifier = Modifier.testTag("model_api_test_status"))
     }
-    if (editor.modelPickerOpen) AlertDialog(
+    if (editor.modelPickerKey == catalogKey && ids.isNotEmpty()) AlertDialog(
         shape = RectangleShape,
-        onDismissRequest = { editor.modelPickerOpen = false }, title = { Text("选择模型") },
+        onDismissRequest = { editor.modelPickerKey = null }, title = { Text("选择模型") },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("model_list")) {
                 items(ids, key = { it }) { id ->
@@ -314,8 +333,48 @@ private fun ProviderCard(editor: ApiSettingsEditor, enabled: Boolean, onFetch: (
                 }
             }
         },
-        confirmButton = { TextButton(shape = RectangleShape, onClick = { editor.modelPickerOpen = false }) { Text("关闭") } },
+        confirmButton = { TextButton(shape = RectangleShape, onClick = { editor.modelPickerKey = null }) { Text("关闭") } },
     )
+}
+
+@Composable
+private fun WifiRuleFields(config: InferenceConfig, wifi: WifiConnection, enabled: Boolean, edit: (InferenceConfig) -> Unit) {
+    OutlinedTextField(config.wifiSsid, { edit(config.copy(wifiSsid = it)) },
+        enabled = enabled, singleLine = true, shape = RectangleShape,
+        modifier = Modifier.fillMaxWidth().testTag("wifi_ssid_input"), label = { Text("Wi-Fi 名称（选填）") },
+        keyboardOptions = KeyboardOptions(autoCorrect = false))
+    OutlinedTextField(config.lanEndpoint, { edit(config.copy(lanEndpoint = it)) },
+        enabled = enabled, singleLine = true, shape = RectangleShape,
+        modifier = Modifier.fillMaxWidth().testTag("lan_endpoint_input"), label = { Text("内网地址（选填）") },
+        placeholder = { Text("http://192.168.2.10:3000/v1") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+    Text("Wi-Fi 名称完全匹配时使用内网地址，否则使用 Base URL。两项留空可关闭自动切换。",
+        style = MaterialTheme.typography.bodySmall)
+    if (!config.hasWifiRule) return
+    Text("两个地址共用 API 密钥。不同网络可能同名，建议使用 HTTPS。", style = MaterialTheme.typography.bodySmall)
+    val hint = when {
+        config.wifiSsid.isBlank() || config.lanEndpoint.isBlank() -> "请同时填写 Wi-Fi 名称和内网地址"
+        wifi.needsPermission -> "未授权读取 Wi-Fi 名称，当前使用 Base URL"
+        wifi.locationOff -> "系统定位已关闭，当前使用 Base URL"
+        wifi.ssid == null -> "未识别到 Wi-Fi，当前使用 Base URL"
+        config.usesLan(wifi.ssid) -> "Wi-Fi 名称匹配，当前使用内网地址"
+        else -> "Wi-Fi 名称不匹配，当前使用 Base URL"
+    }
+    Text(hint, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("wifi_route_status"))
+    if (wifi.needsPermission) {
+        val context = LocalContext.current
+        var denied by remember { mutableStateOf(false) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            denied = it[Manifest.permission.ACCESS_FINE_LOCATION] != true
+        }
+        Text("Android 需要精确位置权限才能读取 Wi-Fi 名称。APM 只在本机匹配名称，不获取坐标。",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = enabled, shape = RectangleShape, modifier = Modifier.testTag("wifi_permission"),
+            onClick = {
+                if (denied) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null)))
+                else permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            }) { Text(if (denied) "前往系统设置授权" else "授权读取 Wi-Fi 名称") }
+    }
 }
 
 private tailrec fun Context.settingsActivity(): ComponentActivity = when (this) {

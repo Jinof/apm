@@ -48,7 +48,18 @@ data class InferenceConfig(
     val concurrency: Int = 8,
     val mergeCount: Int = 1,
     val protocol: ApiProtocol = ApiProtocol.RESPONSES,
+    val wifiSsid: String = "",
+    val lanEndpoint: String = "",
 ) {
+    val hasWifiRule: Boolean get() = wifiSsid.isNotEmpty() || lanEndpoint.isNotEmpty()
+
+    fun usesLan(ssid: String?): Boolean =
+        wifiSsid.isNotBlank() && ssid == wifiSsid && lanEndpoint.isNotBlank()
+
+    /** Resolve a copy for one operation. Never save this copy as the profile. */
+    fun forWifi(ssid: String?): InferenceConfig =
+        if (usesLan(ssid)) copy(endpoint = lanEndpoint) else this
+
     val versionedBase: String get() = endpoint.trim().trimEnd('/').let {
         if (it.endsWith("/v1")) it else "$it/v1"
     }

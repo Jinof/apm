@@ -24,7 +24,7 @@ class ApiSettingsEditor : ViewModel() {
         private set
     var catalogStatus by mutableStateOf("")
         private set
-    var modelPickerOpen by mutableStateOf(false)
+    var modelPickerKey by mutableStateOf<String?>(null)
     val busy get() = apiTesting || fetchingModels
     private var initialized = false
     val dirty get() = profiles.profiles.find { it.id == draft.id } != draft
@@ -42,7 +42,7 @@ class ApiSettingsEditor : ViewModel() {
         draft = profile
         apiTestStatus = ""
         catalogStatus = ""
-        modelPickerOpen = false
+        modelPickerKey = null
     }
     fun open(profile: ApiProfile) { select(profile); editing = true }
     fun add() { open(ApiProfile(UUID.randomUUID().toString(), "新配置", InferenceConfig())) }
@@ -62,18 +62,18 @@ class ApiSettingsEditor : ViewModel() {
     }
     fun fetchModels(store: SettingsStore) {
         if (busy) return
-        val candidate = draft.config
         fetchingModels = true
         catalogStatus = ""
         viewModelScope.launch {
             try {
+                val candidate = store.forRequest(draft.config.copy(apiKey = draft.config.apiKey.trim()))
                 val refreshed = withContext(Dispatchers.IO) {
                     val ids = ExternalApiClient.fetchModels(candidate)
                     store.saveModelCatalog(candidate, ids)
                 }
                 profiles = refreshed
-                catalogStatus = "已保存 ${refreshed.modelsFor(candidate).size} 个模型"
-                modelPickerOpen = true
+                catalogStatus = candidate.routeLabel() + "已保存 ${refreshed.modelsFor(candidate).size} 个模型"
+                modelPickerKey = ApiProfiles.catalogKey(candidate)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -85,18 +85,25 @@ class ApiSettingsEditor : ViewModel() {
         }
     }
 
-    fun testConnection() {
+    fun testConnection(store: SettingsStore) {
         if (busy) return
-        val candidate = draft.config
         apiTesting = true
         apiTestStatus = ""
         viewModelScope.launch {
             try {
-                apiTestStatus = withContext(Dispatchers.IO) {
-                    runCatching { ApiConnectionTest.run(candidate) }
-                        .getOrElse { "测试失败：${it.message ?: "无法连接 API"}" }
-                }
+                val candidate = store.forRequest(draft.config)
+                apiTestStatus = candidate.routeLabel() + withContext(Dispatchers.IO) { ApiConnectionTest.run(candidate) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                apiTestStatus = "测试失败：${error.message ?: "无法连接 API"}"
             } finally { apiTesting = false }
         }
+    }
+
+    private fun InferenceConfig.routeLabel() = when {
+        !hasWifiRule -> ""
+        endpoint == lanEndpoint -> "内网 · "
+        else -> "Base URL · "
     }
 }

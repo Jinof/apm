@@ -15,21 +15,35 @@ object EndpointPolicy {
     }
 
     fun validateAddress(config: InferenceConfig): InferenceConfig {
-        val endpoint = config.endpoint.trim().trimEnd('/')
+        val endpoint = checkedUrl(config.endpoint, "API 地址")
+        val lan = if (config.hasWifiRule) {
+            require(config.wifiSsid.isNotBlank() && config.lanEndpoint.isNotBlank()) {
+                "请同时填写 Wi-Fi 名称和内网地址，或将两项都留空"
+            }
+            require(config.wifiSsid.toByteArray().size <= 32 && config.wifiSsid.none { it.isISOControl() }) {
+                "Wi-Fi 名称不能超过 32 个字节或包含控制字符"
+            }
+            checkedUrl(config.lanEndpoint, "内网地址")
+        } else ""
+        require(config.apiKey.length <= 4096 && config.apiKey.all { it.code in 33..126 }) { "API 密钥格式无效" }
+        return config.copy(endpoint = endpoint, lanEndpoint = lan)
+    }
+
+    private fun checkedUrl(value: String, label: String): String {
+        val endpoint = value.trim().trimEnd('/')
         val uri = try {
             URI(endpoint)
         } catch (error: Exception) {
-            throw IllegalArgumentException("API 地址不是有效 URL")
+            throw IllegalArgumentException("${label}不是有效 URL")
         }
         require(uri.scheme?.lowercase() in setOf("http", "https")) {
-            "API 地址必须使用 http 或 https"
+            "${label}必须使用 http 或 https"
         }
         require(!uri.host.isNullOrBlank() && uri.userInfo == null && uri.query == null && uri.fragment == null &&
             uri.port in -1..65535 && uri.path.orEmpty().split('/').none { it == ".." || it == "." }) {
-            "API 地址必须是无账号、查询参数和片段的绝对地址"
+            "${label}必须是无账号、查询参数和片段的绝对地址"
         }
-        require(config.apiKey.length <= 4096 && config.apiKey.all { it.code in 33..126 }) { "API 密钥格式无效" }
-        return config.copy(endpoint = endpoint)
+        return endpoint
     }
 
     fun isLocalNetwork(config: InferenceConfig): Boolean {

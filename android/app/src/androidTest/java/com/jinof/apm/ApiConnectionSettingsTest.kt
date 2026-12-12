@@ -25,6 +25,86 @@ class ApiConnectionSettingsTest {
     private val store get() = SettingsStore(context)
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun wifiPairSurvivesRotationAndCanBeRemovedWithoutChangingTheBase() = withSettings { saved ->
+        val configured = saved.copy(wifiSsid = "家庭 Wi-Fi", lanEndpoint = "http://192.168.1.5:3000/v1")
+        launchSettings().use { activity ->
+            reveal("edit_profile_default").performClick()
+            reveal("wifi_ssid_input").performTextReplacement(configured.wifiSsid)
+            reveal("save_settings").performClick()
+            reveal("api_settings_status").assertTextContains("同时填写", substring = true)
+            assertEquals(saved, store.load())
+            reveal("lan_endpoint_input").performTextReplacement(configured.lanEndpoint)
+            activity.recreate()
+            reveal("wifi_ssid_input").assertTextContains(configured.wifiSsid)
+            reveal("lan_endpoint_input").assertTextContains(configured.lanEndpoint)
+            reveal("save_settings").performClick()
+            assertEquals(configured, store.load())
+            reveal("edit_profile_default").performClick()
+            reveal("wifi_ssid_input").performTextClearance()
+            reveal("lan_endpoint_input").performTextClearance()
+            rule.onNodeWithTag("wifi_route_status").assertDoesNotExist()
+            reveal("save_settings").performClick()
+            assertEquals(saved, store.load())
+        }
+    }
+
+    @Test fun wifiDraftRoutesDiscoveryAndTestToOneServer() {
+        val state = InstrumentationRegistry.getArguments().getString("apmWifiState")
+        org.junit.Assume.assumeTrue(state in listOf("connected", "mismatch", "denied", "locationOff", "disconnected"))
+        val matched = state == "connected"
+        withSettings { original ->
+            MockChatConnectionServer().use { base -> MockChatConnectionServer().use { lan ->
+                val chosen = if (matched) lan else base
+                val other = if (matched) base else lan
+                val config = original.copy(endpoint = base.endpoint, allowRemote = true, protocol = ApiProtocol.MESSAGES,
+                    wifiSsid = if (state == "mismatch") "androidwifi" else "AndroidWifi", lanEndpoint = lan.endpoint)
+                launchSettings().use { activity ->
+                    awaitStartup(activity)
+                    reveal("edit_profile_default").performClick()
+                    reveal("endpoint_input").performTextReplacement(config.endpoint)
+                    reveal("wifi_ssid_input").performTextReplacement(config.wifiSsid)
+                    reveal("lan_endpoint_input").performTextReplacement(config.lanEndpoint)
+                    val expected = when (state) {
+                        "connected" -> "当前使用内网地址"
+                        "mismatch" -> "名称不匹配"
+                        "denied" -> "未授权"
+                        "locationOff" -> "系统定位已关闭"
+                        else -> "未识别到 Wi-Fi"
+                    }
+                    reveal("wifi_route_status").assertTextContains(expected, substring = true)
+                    if (state == "denied") reveal("wifi_permission").assertIsEnabled()
+                    reveal("protocol_anthropic-messages").performClick()
+                    reveal("editing_api_profile").performScrollTo()
+                    rule.onRoot().saveRoadmapScreenshot("wifi-$state.png")
+                    reveal("remote_consent").performClick()
+                    assertTrue(base.requests.isEmpty() && lan.requests.isEmpty())
+                    reveal("fetch_models").performClick()
+                    rule.waitUntil(10_000) { rule.onAllNodesWithTag("model_list").fetchSemanticsNodes().isNotEmpty() }
+                    rule.onNodeWithText("关闭").performClick()
+                    assertEquals(listOf("/v1/models", "/v1/models?after_id=vision-a"), chosen.requests.map { it.path })
+                    val profiles = store.loadProfiles()
+                    assertEquals(original, profiles.active.config)
+                    assertEquals(listOf("vision-a", "vision-b"), profiles.modelsFor(config.copy(endpoint = chosen.endpoint)))
+                    assertTrue(profiles.modelsFor(config.copy(endpoint = other.endpoint)).isEmpty())
+                    chosen.status = 401
+                    reveal("test_model_api").performClick()
+                    awaitResult("API 鉴权失败")
+                    chosen.status = 200
+                    reveal("test_model_api").performClick()
+                    awaitResult("连接成功")
+                    reveal("model_api_test_status").assertTextContains(if (matched) "内网" else "Base URL", substring = true)
+                    assertEquals(4, chosen.requests.size)
+                    assertTrue(other.requests.isEmpty())
+                    assertTrue(chosen.requests.none { it.body.contains(config.wifiSsid) || it.header.contains(config.wifiSsid) })
+                    reveal("save_settings").performClick()
+                    reveal("api_address_default").assertTextContains(chosen.endpoint, substring = true)
+                    assertEquals(config, store.load())
+                    assertEquals(chosen.endpoint, store.forRequest().endpoint)
+                }
+            } }
+        }
+    }
+
     @Test fun testsUnsavedDraftWithGeneratedImageAndBlocksDuplicateRequests() = withSettings { saved ->
         MockChatConnectionServer(holdResponse = true).use { server ->
             launchSettings().use { activity ->
@@ -33,7 +113,7 @@ class ApiConnectionSettingsTest {
                 reveal("test_model_api").performClick()
                 rule.waitUntil(5_000) { server.requests.size == 1 }
                 rule.onNodeWithTag("test_model_api").assertIsNotEnabled()
-                for (tag in listOf("model_input", "decrease_api_concurrency", "increase_api_concurrency",
+                for (tag in listOf("wifi_ssid_input", "lan_endpoint_input", "model_input", "decrease_api_concurrency", "increase_api_concurrency",
                     "increase_merge_count", "decrease_merge_count")) reveal(tag).assertIsNotEnabled()
                 rule.onNodeWithTag("add_api_profile").assertDoesNotExist()
                 reveal("api_editor_back").assertIsNotEnabled()

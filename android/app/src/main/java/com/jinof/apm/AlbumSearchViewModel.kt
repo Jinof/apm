@@ -91,7 +91,7 @@ internal class AlbumSearchViewModel(private val app: Application) : AndroidViewM
     }
 
     private suspend fun requestPlan(query: String): AgentSearchPlan = coroutineScope {
-        val planner = withContext(Dispatchers.IO) { ApiSearchPlanner(SettingsStore(app).load()) }
+        val planner = withContext(Dispatchers.IO) { ApiSearchPlanner(SettingsStore(app).forRequest()) }
         try {
             async(Dispatchers.IO) { SearchAgent.plan(query, planner) }.await()
         } finally {

@@ -24,6 +24,8 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 |---|---|
 | 名称 | 为这套配置命名，例如「家中」 |
 | Base URL | 填服务根地址或带 `/v1` 的地址，例如 `https://gateway.example/proxy/v1` |
+| Wi-Fi 名称（选填） | 填完整的 Wi-Fi 名称，例如 `xxx`，区分大小写和空格 |
+| 内网地址（选填） | 填同一服务在该网络中的地址，例如 `http://192.168.2.10:3000/v1` |
 | API Key | 填服务商密钥。允许匿名访问的服务可留空 |
 | 协议 | 左右选择 OpenAI Responses 或 Anthropic Messages |
 | 获取模型列表 | 读取 `GET /v1/models` 并立即加密保存。点模型栏右侧箭头可重新选择，也可手填模型 ID |
@@ -31,7 +33,11 @@ APM 提供 Android 相册和 Python 命令行。照片目录、标注和搜索�
 
 卡片下方可设置传输许可、标注并发度（1–8，默认 8）与合并张数（1–8，默认 1）。点「保存 API 设置」保存名称、连接信息和选用的模型。新配置默认选择 OpenAI Responses。升级前保存的配置继续使用 Chat Completions，编辑页会显示当前协议。密钥与模型目录均保存在 Android Keystore 加密的禁止备份文件中。
 
-打开条目右侧的「启用」开关，该配置立即成为当前 API，先前的开关自动关闭。始终有一项处于开启状态。保存其他配置不会自动切换；新增配置不继承密钥或许可。家中使用 xspark 的内网地址，外出使用自己的 Tailscale Funnel HTTPS 地址。手机上的 `localhost` 指手机本身。
+打开条目右侧的「启用」开关，该配置立即成为当前 API，先前的开关自动关闭。始终有一项处于开启状态。保存其他配置不会自动切换；新增配置不继承密钥或许可。手机上的 `localhost` 指手机本身。
+
+要**按 Wi-Fi 自动切换地址**，请在 Base URL 填外出时使用的地址，例如自己的 Tailscale Funnel HTTPS 地址。填好 Wi-Fi 名称和内网地址，点「授权读取 Wi-Fi 名称」，允许使用应用期间访问精确位置，并开启系统定位。连接指定网络后，表单会显示「当前使用内网地址」。两个地址共用同一把 API 密钥，请只填写自己信任的服务。Wi-Fi 可能重名，建议使用 HTTPS。
+
+在其他网络、未授权、关闭定位或读不到名称时，APM 使用原来的 Base URL。列表显示当前生效的地址。切网只影响之后发起的请求和任务，已经开始的标注沿用启动时的地址。清空两项并保存即可关闭自动切换。旧配置默认不启用此功能。
 
 保存设置不会发起请求。标注只发送内存缩略图，不附加身份候选或匿名框；Agent 只发送用户输入与搜索工具约定，不上传照片或本地身份目录。关闭许可后不能开始新任务；运行中的任务继续使用启动时的配置、合并张数和并发上限。全量及所选标注都按该上限分组处理；每组只发送一张图，结果按编号分别保存到原照片。整组校验失败时保留该组的旧标注，其他组继续。默认 1 张保留原来的单张行为；合并越多，单张细节越少，完整响应也可能更慢。
 
@@ -77,7 +83,7 @@ Android 版本号取自 [应用构建配置](../android/app/build.gradle.kts)。
 
 下载最新安装包和校验文件请前往 [GitHub Releases](https://github.com/Jinof/apm/releases/latest)。此前版本见 [0.2.0 发布说明](release-0.2.0.md)、[0.1.0 发布说明](release-0.1.0.md)、[0.0.8 发布说明](release-0.0.8.md) 和 [0.0.6 发布说明](release-0.0.6.md)。
 
-本版检查结果见 [0.13.0 验收记录](roadmap-0.13.0-validation.md)。此前版本见 [0.12.0 验收记录](roadmap-0.12.0-validation.md)、[0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
+本版检查结果见 [0.14.0 验收记录](roadmap-0.14.0-validation.md)。此前版本见 [0.13.0 验收记录](roadmap-0.13.0-validation.md)、[0.12.0 验收记录](roadmap-0.12.0-validation.md)、[0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
 
 ## 推送标签发布 Android APK
 

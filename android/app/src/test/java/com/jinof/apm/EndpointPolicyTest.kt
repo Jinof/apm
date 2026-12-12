@@ -4,6 +4,43 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EndpointPolicyTest {
+    @Test fun wifiRuleRequiresAnExactReadableNameAndKeepsTheTaskSnapshot() {
+        val saved = EndpointPolicy.validate(InferenceConfig(" https://away.example/proxy/ ", "vision", true,
+            "key", concurrency = 3, mergeCount = 2, protocol = ApiProtocol.MESSAGES,
+            wifiSsid = " 家中 Wi-Fi ", lanEndpoint = " http://192.168.1.7:3000/gateway/v1/ "))
+        val running = saved.forWifi(wifiName("\" 家中 Wi-Fi \""))
+        assertEquals(saved.copy(endpoint = "http://192.168.1.7:3000/gateway/v1"), running)
+        for (name in listOf(null, "", "\"\"", "<unknown ssid>", "\"<unknown ssid>\"", "0x", "家中 Wi-Fi",
+            " 家中 Wi-fi ", " 家中 Wi-Fi 2 ", " 家中 ")) {
+            assertSame(saved, saved.forWifi(wifiName(name)))
+        }
+        assertEquals("https://away.example/proxy", saved.endpoint)
+        assertEquals("http://192.168.1.7:3000/gateway/v1", running.versionedBase)
+        assertEquals("0x", wifiName("\"0x\""))
+        assertEquals("a\"b", wifiName("\"a\"b\""))
+        assertNull(wifiName("<unknown ssid>"))
+        assertFalse(running.toString().contains(saved.wifiSsid))
+        assertFalse(running.toString().contains(saved.lanEndpoint))
+        assertFalse(InferenceConfig().usesLan(""))
+        assertThrows(IllegalArgumentException::class.java) {
+            EndpointPolicy.validate(running.copy(allowRemote = false))
+        }
+    }
+
+    @Test fun bothAddressesMustBeValidEvenIfOnlyOneWouldBeSelected() {
+        val rule = InferenceConfig("https://away.example", wifiSsid = "xxx", lanEndpoint = "https://server.local")
+        for (address in listOf("", " ", "ftp://host", "https://name:pass@host", "http://host?secret",
+            "http://host#frag", "http://host:65536", "http://host/../v1")) {
+            assertThrows(IllegalArgumentException::class.java) { EndpointPolicy.validateAddress(rule.copy(endpoint = address)) }
+            assertThrows(IllegalArgumentException::class.java) { EndpointPolicy.validateAddress(rule.copy(lanEndpoint = address)) }
+        }
+        for (name in listOf("", " ", "a\nb", "家".repeat(11))) {
+            assertThrows(IllegalArgumentException::class.java) { EndpointPolicy.validateAddress(rule.copy(wifiSsid = name)) }
+        }
+        val plain = rule.copy(wifiSsid = "", lanEndpoint = "")
+        assertEquals(plain, EndpointPolicy.validateAddress(plain).forWifi("xxx"))
+    }
+
     @Test fun mergeCountDefaultsToOneAndIsBoundedIndependentlyOfConcurrency() {
         assertEquals(1, InferenceConfig().mergeCount)
         for (count in listOf(0, 9, -1)) assertThrows(IllegalArgumentException::class.java) {

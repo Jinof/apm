@@ -13,6 +13,34 @@ import java.io.File
 import java.util.UUID
 
 class SettingsStoreTest {
+    @Test fun encryptedWifiRulesKeepBothCatalogsScopedToTheirAddresses() = withIsolatedStore { context, store ->
+        val rule = InferenceConfig("https://base.example/v1", "vision", true, "key",
+            wifiSsid = " My Wi-Fi ", lanEndpoint = "http://10.0.0.7:3000/v1")
+        store.saveProfile("home", "家", rule)
+        store.activateProfile("home")
+        val file = File(context.noBackupFilesDir, "external-api.enc")
+        for (value in listOf(rule.wifiSsid, rule.lanEndpoint, rule.endpoint)) assertFalse(file.readText().contains(value))
+        val bytes = file.readBytes()
+        assertEquals(rule, SettingsStore(context).load())
+        assertFalse(store.loadProfiles().profiles.first().config.hasWifiRule)
+        for (bad in listOf(rule.copy(wifiSsid = ""), rule.copy(lanEndpoint = ""), rule.copy(lanEndpoint = "bad"))) {
+            assertThrows(IllegalArgumentException::class.java) { store.save(bad.copy(allowRemote = false)) }
+        }
+        assertTrue(bytes.contentEquals(file.readBytes()))
+        val lan = rule.forWifi(rule.wifiSsid)
+        store.saveModelCatalog(lan, listOf("local"))
+        store.saveModelCatalog(rule, listOf("remote"))
+        val profiles = store.loadProfiles()
+        assertEquals(listOf("local"), profiles.modelsFor(lan))
+        assertEquals(listOf("remote"), profiles.modelsFor(rule))
+        assertEquals(rule, profiles.active.config)
+        store.activateProfile("default")
+        store.save(lan.copy(wifiSsid = "", lanEndpoint = ""))
+        val remaining = store.deleteProfile("home")
+        assertEquals(listOf("local"), remaining.modelsFor(store.load()))
+        assertTrue(remaining.modelsFor(rule).isEmpty())
+    }
+
     @Test
     fun noSavedSettingsRemainEmptyWithoutCreatingDefaults() = withIsolatedStore { context, store ->
         repeat(2) {
@@ -180,6 +208,7 @@ class SettingsStoreTest {
         file.writeText(wrapper.toString())
         val bytes = file.readBytes()
         val state = store.loadProfiles()
+        assertTrue(state.profiles.none { it.config.hasWifiRule })
         assertTrue(state.profiles.all { it.config.concurrency == 8 })
         assertTrue(state.profiles.all { it.config.mergeCount == 1 })
         assertThrows(IllegalArgumentException::class.java) { store.save(store.load().copy(mergeCount = 9)) }

@@ -102,6 +102,54 @@ class ApiAnnotationWorkflowTest {
         }
     }
 
+    @Test fun wifiDisconnectKeepsTheBatchOnLanAndTheNextSearchUsesBase() {
+        requireWorkflowEmulator()
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish") &&
+            InstrumentationRegistry.getArguments().getString("apmWifiSwitch") == "true")
+        fun wifi(enabled: Boolean) {
+            val command = if (enabled) "svc wifi enable" else "svc wifi disable"
+            val result = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+        }
+        withCatalog(listOf(Color.BLUE, Color.GREEN)) {
+            val plan = JSONObject().put("summary", "搜索人物").put("queries", JSONArray(listOf("人物"))).put("match", "all")
+            MockChatApi(plan).use { base -> MockChatApi().use { lan ->
+                base.release.countDown()
+                val config = InferenceConfig(base.endpoint, "wifi-vision", true, lan.apiKey,
+                    concurrency = 1, protocol = ApiProtocol.CHAT, wifiSsid = "AndroidWifi", lanEndpoint = lan.endpoint)
+                annotate(config, 2)
+                composeRule.waitUntil(10_000) { lan.requests.size == 1 }
+                val store = SettingsStore(context)
+                assertEquals(config, store.load())
+                composeRule.onNodeWithTag("agent_settings").performClick()
+                val address = composeRule.onNodeWithTag("api_address_${store.loadProfiles().activeProfileId}")
+                address.assertTextContains(lan.endpoint, substring = true)
+                try {
+                    wifi(false)
+                    composeRule.waitUntil(12_000) {
+                        composeRule.onAllNodes(hasText(base.endpoint, substring = true)).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    address.assertTextContains(base.endpoint, substring = true)
+                    lan.release.countDown()
+                    composeRule.onNodeWithTag("settings_back_to_agent").performClick()
+                    waitUntilAnnotationEnabled()
+                    assertEquals(2, lan.requests.size)
+                    assertTrue(base.requests.isEmpty())
+                    assertTrue(photos.all { annotationRows(db, it.photoId).size == 1 })
+                    composeRule.onNodeWithTag("dock_album").performClick()
+                    composeRule.onNodeWithTag("open_album_search").performClick()
+                    composeRule.onNodeWithTag("album_agent_search_switch").performClick()
+                    composeRule.onNodeWithTag("search_input").performTextReplacement("有哪些人物")
+                    composeRule.onNodeWithTag("search_input").performImeAction()
+                    awaitSearchNode("album_agent_plan")
+                    assertTrue(base.requests.single().body.contains("photo_search_plan"))
+                    assertEquals(config, store.load())
+                } finally { wifi(true) }
+                composeRule.waitUntil(20_000) { store.forRequest().endpoint == lan.endpoint }
+            } }
+        }
+    }
+
     @Test fun selectedAnnotationUsesOnlyChatApiAndFailureKeepsPreviousAnnotation() =
         withCatalog(listOf(Color.rgb(70, 130, 170))) {
             val photo = photos.single()
