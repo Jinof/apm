@@ -79,6 +79,35 @@ Android 版本为 **0.12.0（29）**。仓库唯一交付 APK 仍为 `android/AP
 
 本版检查结果见 [0.12.0 验收记录](roadmap-0.12.0-validation.md)。此前版本见 [0.11.0 验收记录](roadmap-0.11.0-validation.md)、[0.10.0 验收记录](roadmap-0.10.0-validation.md)、[0.9.0 验收记录](roadmap-0.9.0-validation.md)、[0.8.0 验收记录](roadmap-0.8.0-validation.md)、[0.7.0 验收记录](roadmap-0.7.0-validation.md)、[0.6.0 验收记录](roadmap-0.6.0-validation.md)、[0.5.0 验收记录](roadmap-0.5.0-validation.md)、[0.4.0 验收记录](roadmap-0.4.0-validation.md)、[0.3.0 验收记录](roadmap-0.3.0-validation.md)、[0.2.0 验收记录](roadmap-0.2.0-validation.md)、[0.1.0 验收记录](roadmap-0.1.0-validation.md)、[0.0.9 验收记录](roadmap-0.0.9-validation.md)、[0.0.8 验收记录](roadmap-0.0.8-validation.md)、[0.0.7 验收记录](roadmap-0.0.7-validation.md)、[0.0.6 验收记录](roadmap-0.0.6-validation.md) 和 [0.0.5 验收记录](roadmap-0.0.5-validation.md)。此前的 [API 设置验收](api-connections-validation.md) 和 [API-only 精简验收](api-only-validation.md) 是历史记录，包含本版已移除的功能。
 
+## 推送标签发布 Android APK
+
+[发布工作流](../.github/workflows/release.yml) 监听新推送的 `vX.Y.Z` 标签。三个版本段均为数字，必须与应用的 `versionName` 一致。请在包含工作流的提交上打标签。普通分支推送和移动或删除已有标签均不会发版。
+
+### 首次配置签名
+
+历史安装包使用同一张 Android 调试签名证书。仓库管理员需在 Actions Secrets 中配置 `APM_DEBUG_KEYSTORE_BASE64`，内容为原签名库的 Base64 编码。脚本使用 Android 默认调试别名 `androiddebugkey` 和默认调试密码，并核对证书的 SHA-256 指纹。在持有原签名库的 Mac 上，可通过标准输入设置该密钥。
+
+```bash
+base64 -i ~/.android/debug.keystore | gh secret set APM_DEBUG_KEYSTORE_BASE64 --repo Jinof/apm
+```
+
+这一步把签名私钥交给该仓库的 GitHub Actions。只有发布任务的签名步骤引用该密钥。缺少密钥或证书不匹配时，工作流会在发布前停止。
+
+### 发版
+
+先按版本维护 [Android 版本号](../android/app/build.gradle.kts)，为新构建递增 `versionCode`，完成检查并提交。例如发布 0.12.0 时执行以下命令。
+
+```bash
+git tag -a v0.12.0 -m "APM 0.12.0"
+git push origin refs/tags/v0.12.0
+```
+
+在 [Actions](https://github.com/Jinof/apm/actions) 查看进度。构建任务在全新隔离目录运行 `make test android-check`，检查 Python、Android JVM、lint、主包及测试包的 API-only 约束和主包版本。开发机的完整 `make check` 另含 Promise 检查。
+
+独立的发布任务用原证书给 APK 签名，生成 `SHA256SUMS`，在草稿中上传两份附件。发布前复核远端标签仍指向本次构建的提交，并逐个比对 GitHub 返回的附件摘要。成功后从 [Releases](https://github.com/Jinof/apm/releases) 下载 `APM-0.0.2-debug.apk` 和 `SHA256SUMS`，在同一目录运行 `shasum -a 256 -c SHA256SUMS` 校验。
+
+如需重试，可在原运行页重跑失败任务。工作流仅补齐同一提交创建的草稿中缺少的附件。遇到其他草稿或摘要冲突时停止，保留已有附件。临时构建产物保留一天，过期后可重跑整套工作流。
+
 [返回项目首页](../README.md)
 
 本文中的命令均从仓库根目录执行。
